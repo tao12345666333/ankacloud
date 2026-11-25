@@ -1,8 +1,17 @@
-# ankacloud
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme-banner-dark.png">
+    <img alt="ankacloud: The agent you carry around. Every sandbox forgets. Anka doesn't." src=".github/assets/readme-banner-light.png" width="100%">
+  </picture>
+</p>
 
-[![Apache-2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
-[![CI](https://github.com/tao12345666333/ankacloud/workflows/ci/badge.svg)](https://github.com/tao12345666333/ankacloud/actions)
-[![Python >= 3.11](https://img.shields.io/badge/python-%3E%3D3.11-blue)](pyproject.toml)
+<h1 align="center">ankacloud</h1>
+
+<p align="center">
+  <a href="LICENSE"><img alt="Apache-2.0" src="https://img.shields.io/badge/license-Apache%202.0-blue.svg"></a>
+  <a href="https://github.com/tao12345666333/ankacloud/actions"><img alt="CI" src="https://github.com/tao12345666333/ankacloud/workflows/ci/badge.svg"></a>
+  <a href="pyproject.toml"><img alt="Python >= 3.11" src="https://img.shields.io/badge/python-%3E%3D3.11-blue"></a>
+</p>
 
 A **single-user** "agent-in-sandbox" control plane (FastAPI + SQLite).
 
