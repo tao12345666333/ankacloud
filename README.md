@@ -381,83 +381,10 @@ uv run uvicorn ankacloud.main:app --host 127.0.0.1 --port 8000   # start the ser
 - [CONTRIBUTING.md](CONTRIBUTING.md) — development conventions, branch naming, and testing.
 - [SECURITY.md](SECURITY.md) — security model and vulnerability reporting.
 
-## Status and roadmap
+## Contributing
 
-The current version is **0.11.x** (see [pyproject.toml](pyproject.toml)). Already shipped: the Web
-UI (threads, Projects, SSE streaming output, sandbox file access, GitHub bootstrapping of PRs), the
-memory/persona management UI, the memory-consolidation dreamer, the home agent (Home session +
-dispatching + New session), per-project LLM providers, MCP servers (sandbox and home agent), and
-the Telegram channel (commands, streaming edits, home-agent routing — see
-[above](#telegram-channel)). The upstream ankaloop is kept as unmodified as possible.
+Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) for development conventions, branch naming, and testing guidelines, and [SECURITY.md](SECURITY.md) for reporting security issues.
 
-### Completed
+## License
 
-- **v0.4 — open-source readiness**: Apache-2.0 license, contribution and security docs, CI badge,
-  roadmap in place.
-- **v0.5 — memory as the product**:
-  - Memory/persona management UI (view and edit MEMORY.md / SOUL.md / IDENTITY.md / facts).
-  - Memory-consolidation dreamer (periodic consolidation + archive-triggered).
-  - Memory isolation between threads on demand (per-thread memory scope + fold-back on archive).
-  - Home agent (default responder for the Home session, dispatch tools, New session).
-  - Per-project LLM provider (api type / model / key / context limit).
-- **v0.6 — background agent experience**: sandbox template and machine size take effect at creation
-  time; memory writes serialized; Web UI rework (sidebar grouped by project, Settings page, phone
-  layout).
-- **v0.7 — MCP and Web experience**: MCP servers (bound per thread in the sandbox, with only
-  opt-in http servers for the home agent); thread history loaded by window (no longer replaying
-  every chunk event).
-- **v0.8 — Telegram channel**: a Telegram adapter inside the control plane (long polling with
-  `python-telegram-bot`): chat ↔ thread binding, `/new` `/threads` `/switch` `/home` `/status`
-  `/cancel` `/archive` `/clear`, streamed message edits, the home agent as default responder and an
-  allowlist.
-- **v0.8.2 — Telegram panel**: configure the bot token and allowlist in Settings → Telegram (stored
-  in SQLite, with environment variables as fallback) with hot reload on save; `check` calls
-  `getMe` to verify the token.
-- **v0.8.3 — third-party sandbox runtimes**: the sandbox runtime is abstracted as a
-  `SandboxProvider` plus a capability catalog (`ankacloud/sandbox/`, see
-  `ankacloud/sandbox/catalog.py`), with **Tenki** and **Runta** providers alongside E2B; a runtime
-  can be chosen per project and the lifecycle settings can be edited in the Web UI.
-- **v0.8.3 — colors**: the Web UI now uses the paper-and-ink palette of
-  [moelove.info](https://moelove.info) (paper `#f7f5f0`, ink `#17150f`, terracotta `#b4401f`, dark
-  paper `#14130f` / `#e2764c`): the accent color is used only for actions and selection, user
-  message bubbles are neutral, and running state uses the accent instead of a warning color; every
-  foreground/background pair in both the light and dark themes reaches a contrast ratio of at least
-  4.5:1.
-- **v0.9 — releases and long turns**: the ankaloop floor tracks the release that keeps a turn's
-  event stream alive under a slow consumer (`stream.dropped` instead of a disconnect); a live turn
-  may be silent for an hour before it counts as stalled, and a dropped stream gets another ten
-  minutes of polling; the Telegram channel never drops a scheduled result because a chat is
-  currently on a thread.
-- **v0.10 — telling projects apart**: projects have a sidebar color, shown on the group header and
-  on every thread in the group, with a Grouped/Flat switch (flat shows the project name and color on
-  every row; the choice is kept in the browser). The home agent is called **Anka**. A project's
-  machine size is checked against the provider's own bounds when it is saved, and a runtime that
-  cannot apply it (E2B fixes the size at image build time) says so in the sandbox setup log instead
-  of dropping it silently.
-- **v0.11 — pick the model**: a provider now holds a list of enabled models instead of one inline
-  model row — each with its own context window, output limit and reasoning effort, one flagged as
-  the provider default — and a thread selects its provider and model explicitly (the new-thread
-  modal picks "provider — model"; the crumb shows both). The selection travels whole into the
-  sandbox config, so custom model names are never sized by ankaloop's heuristics, and the API stays
-  backward compatible with the flat model fields. Alongside it, three sidebar fixes: the
-  Grouped/Flat switch stays visible in flat mode (it used to disappear and take the way back with
-  it), every project's "+" is a real button that opens New thread with that project selected
-  (always visible on phones, hover/focus elsewhere), and an empty search says no threads match
-  instead of leaving the action buttons looking like results.
-
-### Roadmap (rough order, not done yet)
-
-- **v0.6 — background agent experience** (partially): scheduled automations (cron-triggered
-  threads) and the GitHub feedback loop (waking a thread automatically on CI failures / code
-  review) have not started. Cost visibility (minutes per thread / estimated spend) is abandoned and
-  will not be built.
-- **v0.9 — bring your own sandbox**: the provider abstraction and the Tenki / Runta runtimes are
-  already in place (see the v0.8.3 entry above). Still to do: a Docker / local sandbox provider, a
-  docker compose one-command start (the bare-metal `deploy/install.sh` exists), and on-demand
-  prewarming.
-- **Telegram scheduled tasks**: create and delete scheduled prompts from Telegram (reusing
-  `TelegramScheduleStore` / `TelegramPromptScheduler`); for now schedules can only be created by
-  writing `ANKACLOUD_CONFIG_DIR/telegram_schedules.json` directly, and results are delivered to
-  Telegram.
-- **Telegram groups / forum topics**: bindings are already stored per (chat, topic), but routing
-  @mentions of the bot in groups and group policies are not implemented yet.
+Licensed under the [Apache License 2.0](LICENSE).
