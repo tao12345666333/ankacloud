@@ -1,0 +1,31 @@
+[project]
+name = "ankacloud"
+version = "0.11.0"
+description = "Control plane for running ankaloop agents in cloud sandboxes (E2B)"
+requires-python = ">=3.11"
+license = { file = "LICENSE" }
+dependencies = [
+    "ankaloop>=0.18.8",
+    "croniter>=1.3.0",  # ankaloop.telegram.scheduler (home agent schedules); only this part of the telegram extra
+    "e2b>=1.0",
+    "tenki>=1.4",
+    "runta-sdk>=0.2.6",
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "httpx>=0.27",
+    "python-dotenv>=1.0",
+    "python-telegram-bot>=21.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["ankacloud"]
+
+[project.scripts]
+ankacloud = "ankacloud.main:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.23"]

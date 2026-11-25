@@ -1,0 +1,12 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+*.db
+*.db-wal
+*.db-shm
+.pytest_cache/
+dist/
+
+# local memory (AnkaLoop agent memory db/history)
+.ankaloop/

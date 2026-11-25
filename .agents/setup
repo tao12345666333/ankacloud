@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Sandbox bootstrap for ankacloud: uv-managed Python toolchain + dependencies.
+# Runs once per fresh sandbox; must stay fast, non-interactive, and idempotent.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO_ROOT"
+
+log() { echo "[setup] $*"; }
+timed() {
+  local name="$1"; shift
+  local start end
+  start="$(date +%s)"
+  "$@"
+  end="$(date +%s)"
+  log "$name ok ($((end - start))s)"
+}
+
+# ── uv (install only if missing) ──
+if ! command -v uv >/dev/null 2>&1; then
+  if [[ -x "$HOME/.local/bin/uv" ]]; then
+    export PATH="$HOME/.local/bin:$PATH"
+  else
+    log "installing uv"
+    # The pipeline must run inside bash -c: `timed ... curl | bash` would pipe
+    # timed's own log output into the second bash as well, which then dies
+    # with a syntax error on `uv install ok (0s)`.
+    timed "uv install" bash -c 'curl -LsSf https://astral.sh/uv/install.sh | bash'
+    export PATH="$HOME/.local/bin:$PATH"
+  fi
+fi
+command -v uv >/dev/null 2>&1 || { echo "[setup] uv not available" >&2; exit 1; }
+log "uv $(uv --version | awk '{print $2}')"
+
+# ── Python >= 3.11 (uv uses a managed interpreter only if the system one is too old) ──
+if ! uv python find '>=3.11' >/dev/null 2>&1; then
+  log "no Python >= 3.11 found; installing managed 3.12"
+  timed "python install" uv python install 3.12
+fi
+
+# ── dependencies from uv.lock (includes the dev group: pytest) ──
+timed "uv sync" uv sync --frozen
+
+# ── env template ──
+# Runtime config comes from environment variables (E2B_API_KEY, OR_KEY, OR_MODEL, ...).
+# Only when those aren't injected, fall back to a .env copied from
+# deploy/env.example with local paths (deploy-only paths under
+# /var/lib/ankacloud are unwritable in a sandbox). load_dotenv() does not
+# override real env vars, so injected secrets always win over the .env template.
+if [[ -n "${E2B_API_KEY:-}" || -n "${TENKI_API_KEY:-}" ]]; then
+  log "sandbox provider key present in environment; not creating .env"
+elif [[ ! -f .env ]]; then
+  cp -- deploy/env.example .env
+  sed -i \
+    -e 's|^ANKACLOUD_DB=.*|ANKACLOUD_DB=./ankacloud.db|' \
+    -e 's|^ANKACLOUD_CONFIG_DIR=.*|ANKACLOUD_CONFIG_DIR=~/.config/ankaloop|' \
+    .env
+  log "created .env from deploy/env.example with local paths"
+  log "NOTE: .env keys are empty; for real sandbox/LLM calls set E2B_API_KEY, OR_KEY, OR_MODEL in the environment"
+fi
+
+# ── smoke check: the package and key deps import ──
+timed "import check" uv run --no-sync python -c "import ankacloud, fastapi, uvicorn, pytest; print('imports ok')"
+
+log "done"

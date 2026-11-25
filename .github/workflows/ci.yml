@@ -1,0 +1,34 @@
+# CI: unit tests on pushes to main, pull requests, tags, and manual runs.
+
+name: ci
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "*"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      # pinned to the v7.0.1 commit SHA (supply-chain hygiene)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen
+      # CI runs with no credentials at all: E2B_API_KEY is optional since
+      # sandbox providers can be configured in the Web UI, and the LLM
+      # settings only matter at run time.
+      - run: uv run pytest -q
+        env:
+          E2B_API_KEY: ""
+          OR_KEY: ""
+          OR_MODEL: ""

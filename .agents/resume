@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Sandbox resume for ankacloud: keep under 10 seconds; repair only, never install by default.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO_ROOT"
+
+if ! command -v uv >/dev/null 2>&1 && [[ -x "$HOME/.local/bin/uv" ]]; then
+  export PATH="$HOME/.local/bin:$PATH"
+fi
+
+# Fast path: the venv from setup/snapshot is still there.
+if [[ -x .venv/bin/python ]]; then
+  exit 0
+fi
+
+echo "[resume] .venv missing; restoring dependencies from uv.lock" >&2
+command -v uv >/dev/null 2>&1 || { echo "[resume] uv not available" >&2; exit 1; }
+uv sync --frozen

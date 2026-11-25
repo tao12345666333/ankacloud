@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>ankacloud</title>
+<script>
+  // Apply the saved theme before first paint so a dark-mode user never sees a
+  // white flash. "system" (the default) simply follows prefers-color-scheme.
+  (function () {
+    try {
+      var t = localStorage.getItem("ankacloud.theme");
+      if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+    } catch (e) {}
+  })();
+</script>
+<script src="/static/vendor/marked.min.js"></script>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar" id="sidebar">
+      <div class="side-top">
+        <a class="brand" href="#/" aria-label="ankacloud home">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span class="brand-name">ankacloud</span>
+          <span class="brand-ver" id="appver"></span>
+        </a>
+        <button class="icon-btn side-close" id="drawer-close" aria-label="Close menu" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+
+      <button class="btn btn-primary new-thread" id="newthread" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span>New thread</span>
+        <kbd class="new-thread-kbd" aria-hidden="true">N</kbd>
+      </button>
+
+      <div class="side-tools">
+        <div class="side-search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input id="thread-search" type="search" placeholder="Search threads" autocomplete="off" aria-label="Search threads">
+        </div>
+        <div class="seg seg-sm side-view" role="group" aria-label="Sidebar layout" id="side-view"></div>
+      </div>
+
+      <nav class="side-nav" id="threadlist" aria-label="Threads"></nav>
+
+      <div class="side-foot side-nav-foot">
+        <a class="side-link" id="board-link" href="#/board">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="5" height="15" rx="1.3"/><rect x="9.75" y="4.5" width="5" height="10" rx="1.3"/><rect x="16" y="4.5" width="4.5" height="6.5" rx="1.3"/></svg>
+          <span>Board</span>
+          <span class="side-link-count" id="board-count"></span>
+        </a>
+      </div>
+
+      <div class="side-foot">
+        <div class="gh-status" id="gh-status"></div>
+        <a class="side-link" id="settings-link" href="#/settings/general">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.1"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+          <span>Settings</span>
+        </a>
+      </div>
+    </aside>
+
+    <main class="main" id="main">
+      <div id="view-thread" class="view view-thread" hidden>
+        <header class="topbar">
+          <button class="icon-btn nav-toggle" id="nav-toggle" aria-label="Open threads" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+          </button>
+          <div class="topbar-id">
+            <div class="crumbs" id="tb-crumbs"></div>
+            <h1 class="topbar-title" id="sb-title"></h1>
+          </div>
+          <div class="topbar-right">
+            <span class="meta" id="sb-meta"></span>
+            <input id="portal-port" type="hidden">
+            <button class="btn btn-ghost btn-sm" id="btn-reset" type="button" title="New session" aria-label="New session"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 4.5V9H9"/></svg><span>New session</span></button>
+            <button class="btn btn-ghost btn-sm" id="btn-cancel" type="button">Stop</button>
+            <button class="icon-btn" id="thread-menu" aria-label="Thread actions" aria-haspopup="menu" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18" cy="12" r="1.4"/></svg>
+            </button>
+          </div>
+        </header>
+        <div class="thread-body">
+          <div class="conversation" id="msgs" role="log" aria-live="polite"></div>
+          <div class="composer-dock">
+            <div class="composer" id="composer">
+              <textarea id="input" rows="1" placeholder="Message the agent…" aria-label="Message"></textarea>
+              <div class="composer-bar">
+                <span class="composer-hint" id="composer-hint"></span>
+                <button class="btn btn-ghost btn-sm" id="cancel" type="button" hidden>Stop</button>
+                <button class="btn btn-primary send-btn" id="send" title="Send (Ctrl/⌘+Enter)" type="button" aria-label="Send">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="view-board" class="view view-board" hidden>
+        <header class="topbar">
+          <button class="icon-btn nav-toggle" id="nav-toggle-3" aria-label="Open threads" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+          </button>
+          <div class="topbar-id">
+            <div class="crumbs"><span>Board</span></div>
+            <h1 class="topbar-title">Task progress</h1>
+          </div>
+          <div class="topbar-right">
+            <span class="meta" id="board-meta"></span>
+            <button class="btn btn-ghost btn-sm" id="board-refresh" type="button" title="Refresh" aria-label="Refresh board">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 4.5V9H9"/></svg><span>Refresh</span>
+            </button>
+          </div>
+        </header>
+        <div class="board-body">
+          <div class="board-summary" id="board-summary"></div>
+          <div class="board" id="board" aria-label="Threads by progress"></div>
+        </div>
+      </div>
+
+      <div id="view-settings" class="view view-settings" hidden>
+        <header class="topbar">
+          <button class="icon-btn nav-toggle" id="nav-toggle-2" aria-label="Open threads" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+          </button>
+          <div class="topbar-id">
+            <div class="crumbs"><span>Settings</span></div>
+            <h1 class="topbar-title" id="settings-title">Settings</h1>
+          </div>
+          <div class="topbar-right">
+            <span class="meta" id="settings-meta"></span>
+          </div>
+        </header>
+        <div class="settings-body">
+          <nav class="settings-nav" id="settings-nav" aria-label="Settings sections"></nav>
+          <div class="settings-pane" id="settings-pane"></div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <div id="backdrop" class="backdrop"></div>
+
+  <div class="menu" id="ctxmenu" role="menu" hidden></div>
+
+  <div class="modal-overlay" id="modal-overlay" hidden>
+    <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-head">
+        <h2 id="modal-title"></h2>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+      <input id="modal-input" class="input" type="text" autocomplete="off">
+      <select id="modal-select" class="input"></select>
+      <div id="modal-extra" class="modal-extra"></div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="modal-cancel" type="button">Cancel</button>
+        <button class="btn btn-primary" id="modal-ok" type="button">OK</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toasts" id="toast" aria-live="polite"></div>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>
