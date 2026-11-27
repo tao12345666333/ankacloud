@@ -11,11 +11,14 @@
   <a href="LICENSE"><img alt="Apache-2.0" src="https://img.shields.io/badge/license-Apache%202.0-blue.svg"></a>
   <a href="https://github.com/tao12345666333/ankacloud/actions"><img alt="CI" src="https://github.com/tao12345666333/ankacloud/workflows/ci/badge.svg"></a>
   <a href="pyproject.toml"><img alt="Python >= 3.11" src="https://img.shields.io/badge/python-%3E%3D3.11-blue"></a>
+  <a href="https://github.com/tao12345666333/ankacloud/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/tao12345666333/ankacloud"></a>
+  <a href="https://github.com/tao12345666333/ankacloud/pkgs/container/ankacloud"><img alt="Docker image" src="https://img.shields.io/badge/ghcr.io-ankacloud-2496ED?logo=docker&logoColor=white"></a>
 </p>
 
 <p align="center">
   <a href="https://ankacloud.moelove.info"><b>Website</b></a> ·
   <a href="https://ankacloud.moelove.info/zh/">中文</a> ·
+  <a href="#run-with-docker">Docker</a> ·
   <a href="#quick-start-local-development">Quick start</a> ·
   <a href="https://github.com/tao12345666333/ankacloud/discussions">Discussions</a>
 </p>
@@ -133,6 +136,38 @@ what you decided before, then finishes the job inside an isolated cloud sandbox.
   the control plane through the HTTP memory backend.
 - **Reconciler**: a periodic background task responsible for idle pausing, extending timeouts,
   recreating lost sandboxes and lazy archiving.
+
+## Run with Docker
+
+Every release publishes a multi-arch (amd64/arm64) image to
+[`ghcr.io/tao12345666333/ankacloud`](https://github.com/tao12345666333/ankacloud/pkgs/container/ankacloud)
+(tags: `1.0.0`, `1.0`, `1`, `latest`). One container is the whole control plane; the SQLite
+database and the agent memory/config live in the `/data` volume.
+
+```bash
+docker run -d --name ankacloud --restart unless-stopped \
+  -p 127.0.0.1:8000:8000 \
+  -v ankacloud-data:/data \
+  -e E2B_API_KEY=e2b_... \
+  -e OR_URL=https://openrouter.ai/api/v1 -e OR_KEY=sk-or-... -e OR_MODEL=anthropic/claude-sonnet-4 \
+  -e ANKACLOUD_WEB_TOKEN="$(openssl rand -hex 24)" \
+  ghcr.io/tao12345666333/ankacloud:1
+
+curl http://127.0.0.1:8000/api/health    # {"ok": true, "version": "1.0.0"}
+```
+
+Open <http://127.0.0.1:8000>. Sandbox providers and LLM settings can also be filled in later from
+the Web UI. For a full configuration, use [deploy/docker-compose.yml](deploy/docker-compose.yml)
+with an env file copied from [deploy/env.example](deploy/env.example):
+
+```bash
+cp deploy/env.example deploy/.env && $EDITOR deploy/.env
+docker compose -f deploy/docker-compose.yml up -d
+```
+
+The image sets `ANKACLOUD_HOST=0.0.0.0`, `ANKACLOUD_DB=/data/ankacloud.db` and
+`ANKACLOUD_CONFIG_DIR=/data/.config/ankaloop`, and runs as an unprivileged user (uid 10001). To
+build it yourself: `docker build -t ankacloud .`
 
 ## Quick start (local development)
 
@@ -290,7 +325,14 @@ and memory APIs must always be reachable), so it can live on any small machine, 
 resident E2B sandbox; it needs to be reachable from the public internet (for the Web UI, and for
 sandboxes calling back to the memory API).
 
-### Bare metal (systemd, recommended)
+### Docker
+
+See [Run with Docker](#run-with-docker). Put a reverse proxy (tailscale serve, nginx, Caddy) in
+front of `127.0.0.1:8000` for public access, and set `ANKACLOUD_PUBLIC_URL` so sandboxes can reach
+the memory API. Upgrade with `docker compose pull && docker compose up -d`; back up the
+`ankacloud-data` volume.
+
+### Bare metal (systemd)
 
 <details>
 <summary>Show the one-command install</summary>

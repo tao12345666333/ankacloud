@@ -5,6 +5,9 @@ or a message queue; sandboxes run in the E2B cloud, so the machine only needs a 
 and network access. Running `ankacloud` from a venv under systemd is therefore enough — no Docker
 required.
 
+Prefer containers? Every release also ships `ghcr.io/tao12345666333/ankacloud`; see
+[Run with Docker](../README.md#run-with-docker) and [docker-compose.yml](docker-compose.yml).
+
 ## Directory layout
 
 ```
