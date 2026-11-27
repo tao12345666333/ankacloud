@@ -50,7 +50,8 @@ WORKDIR /data
 VOLUME ["/data"]
 EXPOSE 8000
 
+# /api/health sits behind the optional bearer token, so send it when set.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen(f\"http://127.0.0.1:{os.environ.get('ANKACLOUD_PORT', '8000')}/api/health\", timeout=4)"]
+    CMD ["python", "-c", "import os, urllib.request as u; t = os.environ.get('ANKACLOUD_WEB_TOKEN'); u.urlopen(u.Request('http://127.0.0.1:' + os.environ.get('ANKACLOUD_PORT', '8000') + '/api/health', headers={'Authorization': 'Bearer ' + t} if t else {}), timeout=4)"]
 
 CMD ["ankacloud"]
