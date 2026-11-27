@@ -165,9 +165,9 @@ cp deploy/env.example deploy/.env && $EDITOR deploy/.env
 docker compose -f deploy/docker-compose.yml up -d
 ```
 
-The image sets `ANKACLOUD_HOST=0.0.0.0`, `ANKACLOUD_DB=/data/ankacloud.db` and
-`ANKACLOUD_CONFIG_DIR=/data/.config/ankaloop`, and runs as an unprivileged user (uid 10001). To
-build it yourself: `docker build -t ankacloud .`
+Inside the container ankacloud listens on `0.0.0.0:8000`, keeps `ankacloud.db` and
+`.config/ankaloop` under `/data`, and runs as an unprivileged user (uid 10001). To build it
+yourself: `docker build -t ankacloud .`
 
 ## Quick start (local development)
 

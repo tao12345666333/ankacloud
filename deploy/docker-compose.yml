@@ -8,12 +8,6 @@ services:
     image: ghcr.io/tao12345666333/ankacloud:1
     restart: unless-stopped
     env_file: .env
-    # Container paths win over the bare-metal defaults in env.example.
-    environment:
-      ANKACLOUD_HOST: 0.0.0.0
-      ANKACLOUD_PORT: "8000"
-      ANKACLOUD_DB: /data/ankacloud.db
-      ANKACLOUD_CONFIG_DIR: /data/.config/ankaloop
     ports:
       - "127.0.0.1:8000:8000"
     volumes:

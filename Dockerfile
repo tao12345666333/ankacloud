@@ -39,11 +39,7 @@ COPY --from=builder --chown=ankacloud:ankacloud /app/.venv /app/.venv
 
 ENV PATH="/app/.venv/bin:${PATH}" \
     PYTHONUNBUFFERED=1 \
-    HOME=/data \
-    ANKACLOUD_HOST=0.0.0.0 \
-    ANKACLOUD_PORT=8000 \
-    ANKACLOUD_DB=/data/ankacloud.db \
-    ANKACLOUD_CONFIG_DIR=/data/.config/ankaloop
+    HOME=/data
 
 USER ankacloud
 WORKDIR /data
@@ -52,6 +48,9 @@ EXPOSE 8000
 
 # /api/health sits behind the optional bearer token, so send it when set.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD ["python", "-c", "import os, urllib.request as u; t = os.environ.get('ANKACLOUD_WEB_TOKEN'); u.urlopen(u.Request('http://127.0.0.1:' + os.environ.get('ANKACLOUD_PORT', '8000') + '/api/health', headers={'Authorization': 'Bearer ' + t} if t else {}), timeout=4)"]
+    CMD ["python", "-c", "import os, urllib.request as u; t = os.environ.get('ANKACLOUD_WEB_TOKEN'); u.urlopen(u.Request('http://127.0.0.1:' + (os.environ.get('ANKACLOUD_PORT') or '8000') + '/api/health', headers={'Authorization': 'Bearer ' + t} if t else {}), timeout=4)"]
 
-CMD ["ankacloud"]
+# The DB (./ankacloud.db) and agent config (~/.config/ankaloop) default into /data via
+# WORKDIR and HOME. Listen on all interfaces unless ANKACLOUD_HOST is set (an empty value
+# from an env file counts as unset).
+CMD ["sh", "-c", "export ANKACLOUD_HOST=\"${ANKACLOUD_HOST:-0.0.0.0}\"; exec ankacloud"]
