@@ -1,0 +1,17 @@
+# Run the released image:
+#   cp deploy/env.example deploy/.env    # fill in E2B_API_KEY, OR_KEY, OR_URL, OR_MODEL, ANKACLOUD_WEB_TOKEN
+#   docker compose -f deploy/docker-compose.yml up -d
+#   curl http://127.0.0.1:8000/api/health
+
+services:
+  ankacloud:
+    image: ghcr.io/tao12345666333/ankacloud:1
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ankacloud-data:/data
+
+volumes:
+  ankacloud-data:
