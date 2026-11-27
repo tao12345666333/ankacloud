@@ -13,6 +13,13 @@
   <a href="pyproject.toml"><img alt="Python >= 3.11" src="https://img.shields.io/badge/python-%3E%3D3.11-blue"></a>
 </p>
 
+<p align="center">
+  <a href="https://ankacloud.moelove.info"><b>Website</b></a> ·
+  <a href="https://ankacloud.moelove.info/zh/">中文</a> ·
+  <a href="#quick-start-local-development">Quick start</a> ·
+  <a href="https://github.com/tao12345666333/ankacloud/discussions">Discussions</a>
+</p>
+
 A **single-user** "agent-in-sandbox" control plane (FastAPI + SQLite).
 
 You create threads in the Web UI, and each thread maps to an **ankaloop** agent running in an
@@ -383,7 +390,7 @@ uv run uvicorn ankacloud.main:app --host 127.0.0.1 --port 8000   # start the ser
 
 ## Contributing
 
-Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) for development conventions, branch naming, and testing guidelines, and [SECURITY.md](SECURITY.md) for reporting security issues.
+Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) for development conventions, branch naming, and testing guidelines, and [SECURITY.md](SECURITY.md) for reporting security issues. Questions and ideas are best raised in [Discussions](https://github.com/tao12345666333/ankacloud/discussions); bugs and concrete feature requests go to [Issues](https://github.com/tao12345666333/ankacloud/issues/new/choose).
 
 ## License
 

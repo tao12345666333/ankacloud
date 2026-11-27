@@ -1,0 +1,70 @@
+name: Bug report
+description: Something in ankacloud does not work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. Please do not paste API keys, tokens or other secrets; redact them from logs.
+        Security issues go to a [private advisory](https://github.com/tao12345666333/ankacloud/security/advisories/new) instead.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the bug, and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Create a thread in project ...
+        2. Send the message ...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: ankacloud version
+      description: Release tag, or the commit SHA you are running (`git rev-parse --short HEAD`).
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment
+      options:
+        - Local development (uvicorn)
+        - Bare metal (systemd, deploy/install.sh)
+        - Other (describe below)
+    validations:
+      required: true
+  - type: dropdown
+    id: sandbox
+    attributes:
+      label: Sandbox provider
+      options:
+        - E2B
+        - Tenki
+        - Runta
+        - Not sandbox related (Home session, Web UI, ...)
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model endpoint
+      description: Which OpenAI-compatible endpoint and model (`OR_URL` / `OR_MODEL`), if relevant.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Control-plane logs or thread events around the failure. Redact secrets.
+      render: shell
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Browser and device for Web UI issues, screenshots, or other context.

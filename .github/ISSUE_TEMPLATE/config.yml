@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or idea
+    url: https://github.com/tao12345666333/ankacloud/discussions
+    about: Ask how something works, share a setup, or float an idea before opening a feature request.
+  - name: Security vulnerability
+    url: https://github.com/tao12345666333/ankacloud/security/advisories/new
+    about: Report sandbox-isolation, credential or cross-thread issues privately. Do not open a public issue.
