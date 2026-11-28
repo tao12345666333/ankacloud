@@ -211,12 +211,22 @@ class LuxorSandboxProvider:
             base_url=self.settings.get("base_url") or None,
         )
 
+    #: How the platform allocates memory. Verified against the live API: a
+    #: value that is not a multiple of this is rejected with the sandbox
+    #: entering a terminal state, and 128 MiB (below the floor) cannot boot
+    #: the base image at all. The catalogue declares the same constants so the
+    #: save path rejects them up front (SizeBound on the LUXOR entry).
+    MEMORY_STEP_MB = 128
+    MEMORY_MIN_MB = 256
+
     def _size(self, vcpu: int | None, ram_mb: int | None) -> tuple[int, int]:
         cpu = int(self.settings.get("cpu_cores") or 2) if vcpu is None else int(vcpu)
         mem = int(self.settings.get("memory_mb") or 2048) if ram_mb is None else int(ram_mb)
-        # Luxor wants an even memory size; a project may carry an odd one.
-        if mem % 2:
-            mem += 1
+        # Align up to the platform's allocation step; a project may carry an
+        # unaligned value (2049, 2112, …) that the platform would reject.
+        if mem < self.MEMORY_MIN_MB:
+            mem = self.MEMORY_MIN_MB
+        mem = -(-mem // self.MEMORY_STEP_MB) * self.MEMORY_STEP_MB
         return cpu, mem
 
     async def create(self, *, envs: dict[str, str], timeout: float,

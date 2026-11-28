@@ -641,21 +641,32 @@ def test_other_kinds_have_no_template_catalog(store, config):
     assert asyncio.run(svc.template_size("sp-missing", "x")) is None
 
 
-@pytest.mark.parametrize("memory_mb", [2, 127])
-def test_a_default_memory_the_provider_would_reject_is_refused(store, config, memory_mb):
+@pytest.mark.parametrize("memory_mb", [2, 255])
+def test_a_default_memory_below_the_platform_floor_is_refused(store, config, memory_mb):
     """A project without its own ram_mb inherits this, so it gets the same bound."""
     svc = SandboxProviderService(store, config)
     with pytest.raises(SandboxProviderError) as err:
         svc.create({"name": "luxor", "kind": "luxor",
                     "settings": {"api_key": "lx_x", "memory_mb": memory_mb}})
     assert err.value.status == 400
-    assert "128" in err.value.detail and "2048" in err.value.detail
+    assert "256" in err.value.detail and "524288" in err.value.detail
+
+
+def test_a_default_memory_off_the_platform_step_is_refused(store, config):
+    """2050 is even and accepted by the SDK, but the platform allocates in
+    128 MiB steps and terminates such a machine at create."""
+    svc = SandboxProviderService(store, config)
+    with pytest.raises(SandboxProviderError) as err:
+        svc.create({"name": "luxor", "kind": "luxor",
+                    "settings": {"api_key": "lx_x", "memory_mb": 2050}})
+    assert err.value.status == 400
+    assert "128" in err.value.detail and "step" in err.value.detail
 
 
 def test_a_default_memory_inside_the_bound_is_kept_and_e2b_is_unbounded(store, config):
     svc = SandboxProviderService(store, config)
     assert svc.create({"name": "luxor", "kind": "luxor",
-                       "settings": {"api_key": "lx_x", "memory_mb": 128}})["settings"]["memory_mb"] == "128"
+                       "settings": {"api_key": "lx_x", "memory_mb": 256}})["settings"]["memory_mb"] == "256"
     assert svc.create({"name": "e2b", "kind": "e2b",
                        "settings": {"api_key": "ek_x", "template": "t"}})["settings"]["template"] == "t"
     e2b_row = svc.create({"name": "e2b2", "kind": "e2b", "settings": {"api_key": "ek_x"}})

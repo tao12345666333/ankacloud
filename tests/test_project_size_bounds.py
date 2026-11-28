@@ -24,7 +24,7 @@ def _e2b_default(store):
                                   provider_id="sp-e2b", settings={"api_key": "ek_x"})
 
 
-@pytest.mark.parametrize("ram_mb", [2, 0, -1, 127, 524289, 1048576])
+@pytest.mark.parametrize("ram_mb", [2, 0, -1, 255, 524289, 1048576])
 def test_a_size_the_provider_would_reject_is_refused_at_save(store, ram_mb):
     _luxor_default(store)
     with pytest.raises(ProjectError) as err:
@@ -33,7 +33,19 @@ def test_a_size_the_provider_would_reject_is_refused_at_save(store, ram_mb):
     detail = err.value.detail
     assert "ram_mb" in detail
     assert str(ram_mb) in detail
-    assert "128" in detail and "524288" in detail
+    assert "256" in detail and "524288" in detail
+
+
+@pytest.mark.parametrize("ram_mb", [2050, 2112, 2240, 2369])
+def test_a_size_not_aligned_to_the_platforms_step_is_refused_at_save(store, ram_mb):
+    """Luxor allocates memory in 128 MiB steps; the SDK accepts any even
+    number, but the platform terminates such a machine at create. The save
+    path rejects it before the sandbox is ever asked for."""
+    _luxor_default(store)
+    with pytest.raises(ProjectError) as err:
+        ProjectService(store).create({**PROJECT, "ram_mb": ram_mb})
+    assert err.value.status == 400
+    assert "128" in err.value.detail and "step" in err.value.detail
 
 
 def test_the_gigabyte_in_a_megabyte_field_mistake_is_named(store):
@@ -43,7 +55,7 @@ def test_the_gigabyte_in_a_megabyte_field_mistake_is_named(store):
     assert "2 GB is 2048" in err.value.detail
 
 
-@pytest.mark.parametrize("ram_mb", [128, 2048, 524288])
+@pytest.mark.parametrize("ram_mb", [256, 2048, 524288])
 def test_a_size_inside_the_bound_is_stored(store, ram_mb):
     _luxor_default(store)
     project = ProjectService(store).create({**PROJECT, "ram_mb": ram_mb})
@@ -94,16 +106,22 @@ def test_a_project_on_an_e2b_row_is_not_bounded_even_with_a_luxor_default(store)
 
 def test_the_catalog_exposes_the_bounds_and_e2b_declares_none():
     assert kind_spec("luxor").to_dict()["size_bounds"] == {
-        "ram_mb": {"min": 128, "max": 524288}}
+        "ram_mb": {"min": 256, "max": 524288, "step": 128}}
     assert kind_spec("e2b").to_dict()["size_bounds"] == {}
 
 
-def test_the_declared_bound_matches_the_sdk_it_copies():
-    """Guards the copied numbers against the SDK moving them."""
+def test_the_declared_bound_tracks_the_sdk_and_adds_the_platform_step():
+    """The max tracks the SDK; the floor and step are the platform's, not the
+    SDK's — 128 MiB cannot boot the base image and memory is allocated in
+    128 MiB steps, both verified live. The SDK only enforces "even"."""
     validation = pytest.importorskip("tenki_sandbox._resource_validation")
     bound = {b.field: b for b in kind_spec("luxor").size_bounds}["ram_mb"]
-    assert (bound.minimum, bound.maximum) == (
-        validation.MIN_CREATE_MEMORY_MB, validation.MAX_MEMORY_MB)
+    assert bound.maximum == validation.MAX_MEMORY_MB
+    assert (bound.minimum, bound.step) == (256, 128)
+    # A value the SDK considers valid (even, in range) but the platform does
+    # not allocate must be refused by the control plane's own bound:
+    assert 2050 % 2 == 0 and validation.MIN_CREATE_MEMORY_MB <= 2050 <= validation.MAX_MEMORY_MB
+    assert 2050 % bound.step != 0
 
 
 def test_clearing_the_provider_checks_the_global_default_it_falls_back_to(store):

@@ -150,16 +150,30 @@ def _clean_settings(spec_kind: str, body: dict, stored: dict | None = None) -> d
             if n <= 0:
                 raise SandboxProviderError(400, f"{setting.label} must be positive")
             bound = _memory_bound(spec_kind) if setting.key == "memory_mb" else None
-            if bound is not None and n < bound.minimum:
+            if bound is not None:
                 # The provider would reject this as the sandbox's size, and a
                 # project that leaves ram_mb empty inherits it.
-                raise SandboxProviderError(
-                    400,
-                    f"{setting.label} is {n}, but this provider accepts "
-                    f"{bound.minimum}–{bound.maximum}; a project without its own "
-                    "RAM would fail at sandbox creation. That looks like gigabytes "
-                    "in a megabytes field: 2 GB is 2048.",
-                )
+                if n < bound.minimum:
+                    raise SandboxProviderError(
+                        400,
+                        f"{setting.label} is {n}, but this provider accepts "
+                        f"{bound.minimum}–{bound.maximum}; a project without its own "
+                        "RAM would fail at sandbox creation. That looks like gigabytes "
+                        "in a megabytes field: 2 GB is 2048.",
+                    )
+                if n > bound.maximum:
+                    raise SandboxProviderError(
+                        400,
+                        f"{setting.label} is {n}, but this provider accepts "
+                        f"{bound.minimum}–{bound.maximum}.",
+                    )
+                if n % bound.step:
+                    raise SandboxProviderError(
+                        400,
+                        f"{setting.label} is {n}, but this provider allocates memory "
+                        f"in {bound.step} MiB steps; use a multiple of {bound.step} "
+                        f"(the next valid value is {(n // bound.step + 1) * bound.step}).",
+                    )
             clean[setting.key] = str(n)
             continue
         clean[setting.key] = str(value or "").strip() or setting.default

@@ -81,9 +81,13 @@ class SizeBound:
     field: str  # project column this bounds (``ram_mb``)
     minimum: int
     maximum: int
+    #: The provider allocates memory in this granularity (MiB). A value that
+    #: is not a multiple is rejected at create time, so the control plane
+    #: rounds up to it and refuses the rest at save time.
+    step: int = 1
 
     def to_dict(self) -> dict:
-        return {"min": self.minimum, "max": self.maximum}
+        return {"min": self.minimum, "max": self.maximum, "step": self.step}
 
 
 @dataclass(frozen=True)
@@ -191,7 +195,12 @@ LUXOR = ProviderKind(
     # project (tenki_sandbox/_resource_validation.py: MIN_CREATE_MEMORY_MB =
     # 128, MAX_MEMORY_MB = 524288). Declaring the same bounds here lets the
     # save path reject it with the project's setting named instead.
-    size_bounds=(SizeBound("ram_mb", 128, 524288),),
+    # 128 MiB is the SDK's floor, but a 128 MiB machine cannot boot the base
+    # image (verified: the create times out in terminal state) and memory is
+    # allocated in 128 MiB steps — 2050, 2112, 2240 etc. are rejected by the
+    # platform even though the SDK accepts any even number. So the declared
+    # floor is 256 and the step is 128.
+    size_bounds=(SizeBound("ram_mb", 256, 524288, step=128),),
 )
 
 RUNTA = ProviderKind(
