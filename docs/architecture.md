@@ -32,10 +32,10 @@ enough. It never runs the agent loop itself; it does exactly four things:
 - **message relay and event fan-out** — SSE to the browser, edits to Telegram
 - **memory persistence** — the memory files every sandbox shares
 
-The agent doing the actual work is a stock [ankaloop](https://github.com/ankaloop) inside the
-sandbox, running `anka serve` with the thread id as its `session_id`. Skills, persona and
-`config.toml` are pushed in when the sandbox starts; memory goes back to the control plane over
-HTTP.
+The agent doing the actual work is a stock
+[ankaloop](https://github.com/tao12345666333/ankaloop) inside the sandbox, running `anka serve`
+with the thread id as its `session_id`. Skills, persona and `config.toml` are pushed in when the
+sandbox starts; memory goes back to the control plane over HTTP.
 
 That split is the reason a skill or a workflow you learn here is not locked into this platform:
 the thing answering is ankaloop, unmodified.

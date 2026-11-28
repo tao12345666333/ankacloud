@@ -30,8 +30,9 @@ agent keeps its memory, its persona and its skills across every task, and the bo
 afterwards.
 
 One FastAPI process, one SQLite file, no queue, no Redis — single-user by design: one operator,
-many threads. The agent doing the work is a stock [ankaloop](https://github.com/ankaloop) inside an
-isolated sandbox, so nothing you learn here locks you into this platform.
+many threads. The agent doing the work is a stock
+[ankaloop](https://github.com/tao12345666333/ankaloop) inside an isolated sandbox, so nothing you
+learn here locks you into this platform.
 
 ## Why this exists
 
