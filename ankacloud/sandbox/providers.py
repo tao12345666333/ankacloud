@@ -39,18 +39,23 @@ from .catalog import (
 from .e2b import E2BSandboxProvider
 from .runta import RuntaSandboxProvider
 from .settings import SandboxSettings
-from .tenki import TenkiSandboxProvider
+from .luxor import LuxorSandboxProvider
 
 logger = logging.getLogger(__name__)
 
 #: The environment variable each kind's key falls back to.
-_ENV_KEYS = {"e2b": "E2B_API_KEY", "tenki": "TENKI_API_KEY", "runta": "RUNTA_API_KEY"}
+_ENV_KEYS = {"e2b": "E2B_API_KEY", "luxor": "LUXOR_API_KEY", "runta": "RUNTA_API_KEY"}
+
+#: Names an older control plane read for the same key. Still honoured, after
+#: the current one, so an unattended install that was configured before the
+#: rebrand keeps working.
+_LEGACY_ENV_KEYS = {"luxor": "TENKI_API_KEY"}
 
 # Implementation per verified kind. A custom kind (``custom:<kind>``) runs
 # its base kind's implementation; the catalog only changes how it is presented.
 _KIND_CLASSES = {
     "e2b": E2BSandboxProvider,
-    "tenki": TenkiSandboxProvider,
+    "luxor": LuxorSandboxProvider,
     "runta": RuntaSandboxProvider,
 }
 
@@ -278,7 +283,7 @@ class SandboxProviderService:
             fields["name"] = name
         if "kind" in body and (body.get("kind") or "").strip() != kind:
             # Settings mean different things per kind; switching kinds would
-            # silently reinterpret them (a Tenki image as an E2B template).
+            # silently reinterpret them (a Luxor image as an E2B template).
             raise SandboxProviderError(400, "a sandbox provider's kind cannot change; create a new one")
         if "settings" in body:
             fields["settings"] = _clean_settings(kind, body.get("settings") or {}, row.get("settings"))
@@ -306,9 +311,20 @@ class SandboxProviderService:
         return {"ok": True, "detail": detail}
 
     def _env_key(self, kind: str) -> str:
+        """The key a kind falls back to from the environment, if it has one.
+
+        The current name wins; a deployment configured before the Luxor
+        rebrand still answers through ``TENKI_API_KEY``.
+        """
         if self._env is None:
             return ""
-        return self._env(_ENV_KEYS.get(base_kind(kind), "")) or ""
+        base = base_kind(kind)
+        names = [n for n in (_ENV_KEYS.get(base), _LEGACY_ENV_KEYS.get(base)) if n]
+        for name in names:
+            value = self._env(name)
+            if value:
+                return value
+        return ""
 
     # -- live providers -------------------------------------------------------
 
@@ -444,8 +460,7 @@ class SandboxProviderService:
             key = (settings.get("api_key") or "").strip()
             if key:
                 return True
-            env_name = _ENV_KEYS.get(base_kind(row.get("kind", "")))
-            if env_name and self._env is not None and self._env(env_name):
+            if self._env_key(row.get("kind", "")):
                 return True
         return False
 

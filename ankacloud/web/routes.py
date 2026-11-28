@@ -741,7 +741,7 @@ def create_web_router(threads: ThreadService, projects: ProjectService, *,
                 raise HTTPException(status_code=501, detail="this sandbox provider cannot expose ports")
             sandbox = await provider.connect(thread["sandbox_id"], timeout=60)
             # One exposure per (sandbox, port): a provider that assigns a URL
-            # per exposure (Tenki) would otherwise create a new one per request.
+            # per exposure (Luxor) would otherwise create a new one per request.
             key = (sandbox.sandbox_id, port)
             upstream_url = _portal_urls.get(key)
             if upstream_url is None:

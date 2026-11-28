@@ -238,3 +238,79 @@ def test_migration_from_old_schema(config, tmp_path):
         assert p["name"] == "p"
     finally:
         s.close()
+
+
+def test_tenki_rows_are_migrated_to_luxor(tmp_path):
+    """Tenki Sandbox is now Luxor AI: the row's kind must follow the rename.
+
+    Without this a thread whose sandbox provider was a ``tenki`` row could no
+    longer rebuild its sandbox — ``kind_spec("tenki")`` raises ``UnknownKind``.
+    """
+    import sqlite3
+
+    from ankacloud.store import Store
+
+    db = tmp_path / "tenki.db"
+    first = Store(str(db))
+    try:
+        first.create_sandbox_provider(
+            name="old", kind="tenki", is_default=True, provider_id="sp-old",
+            settings={"api_key": "tk_x", "base_url": "https://api.tenki.cloud"},
+        )
+    finally:
+        first.close()
+
+    # A row written by an older control plane is what reopening has to fix.
+    conn = sqlite3.connect(db)
+    conn.execute("UPDATE sandbox_providers SET kind = 'tenki' WHERE id = 'sp-old'")
+    conn.execute(
+        "UPDATE sandbox_providers SET settings_json = ? WHERE id = 'sp-old'",
+        (json.dumps({"api_key": "tk_x", "base_url": "https://api.tenki.cloud"}),),
+    )
+    conn.commit()
+    conn.close()
+
+    reopened = Store(str(db))
+    try:
+        row = reopened.get_sandbox_provider("sp-old")
+        assert row["kind"] == "luxor"
+        # The old default endpoint follows the rebrand; the key is untouched.
+        assert row["settings"]["base_url"] == "https://api.luxor.ai"
+        assert row["settings"]["api_key"] == "tk_x"
+        assert row["is_default"] is True
+    finally:
+        reopened.close()
+
+
+def test_a_deliberately_pinned_luxor_endpoint_is_left_alone(tmp_path):
+    """Only the old default host is rewritten; a custom endpoint survives."""
+    import sqlite3
+
+    from ankacloud.store import Store
+
+    db = tmp_path / "pinned.db"
+    conn = sqlite3.connect(db)
+    conn.executescript("""
+        CREATE TABLE sandbox_providers (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE,
+            kind TEXT NOT NULL,
+            settings_json TEXT NOT NULL DEFAULT '{}',
+            is_default INTEGER NOT NULL DEFAULT 0,
+            created_at REAL NOT NULL
+        );
+    """)
+    conn.execute(
+        "INSERT INTO sandbox_providers VALUES ('sp-pin', 'pinned', 'tenki', ?, 0, 1)",
+        (json.dumps({"api_key": "tk_x", "base_url": "https://luxor.internal"}),),
+    )
+    conn.commit()
+    conn.close()
+
+    s = Store(str(db))
+    try:
+        row = s.get_sandbox_provider("sp-pin")
+        assert row["kind"] == "luxor"
+        assert row["settings"]["base_url"] == "https://luxor.internal"
+    finally:
+        s.close()

@@ -2002,7 +2002,7 @@ async function renderSandboxSettings(pane, meta) {
     list.appendChild(emptyCard(
       "<strong>No sandbox providers yet.</strong><br>" +
       "Sandboxes run on the E2B settings in the control-plane env by default. " +
-      "Add a provider to switch runtimes (Tenki, a self-hosted E2B, …) or to configure it from here."));
+      "Add a provider to switch runtimes (Luxor, a self-hosted E2B, …) or to configure it from here."));
   }
   for (const v of providers) {
     const spec = def(v.kind);
@@ -2106,7 +2106,7 @@ function openSandboxProviderEditor(pane, v, spec, catalogKinds) {
   } else {
     // Pick the base kind first: it decides which settings the form has.
     // Only a kind with a compatible self-hosted implementation has a custom
-    // variant (E2B: its API is the de-facto standard; Tenki/Runta: none).
+    // variant (E2B: its API is the de-facto standard; Luxor/Runta: none).
     const options = [
       ...kinds.map((k) => ({ value: k.kind, label: `${k.label} (verified)`, kind: k })),
       ...kinds.filter((k) => k.customizable)
@@ -2128,7 +2128,7 @@ function openSandboxProviderEditor(pane, v, spec, catalogKinds) {
     };
     fields.kindSelect = kindSelect;
     body.appendChild(h("div", { class: "grid-2" },
-      field("Name", fields.name = h("input", { class: "input", placeholder: "tenki", autocomplete: "off" })),
+      field("Name", fields.name = h("input", { class: "input", placeholder: "luxor", autocomplete: "off" })),
       field("Provider", kindSelect)));
     fields.name.oninput = () => { fields._typedName = fields.name.value; };
   }
@@ -2429,7 +2429,7 @@ async function openProjectEditor(pane, p) {
   const field = (label, ...nodes) => h("div", { class: "field" }, h("label", { text: label }), ...nodes);
 
   // Machine size is a create-time choice only where the provider has the
-  // ``sizing`` capability (Tenki, Runta). E2B fixes it when the template is
+  // ``sizing`` capability (Luxor, Runta). E2B fixes it when the template is
   // built, so there it is shown read-only instead of being editable.
   const runtimeSpec = (kind) => (state.sandboxCatalog || []).find((k) => k.kind === kind);
   const sizedRuntime = (id) => {

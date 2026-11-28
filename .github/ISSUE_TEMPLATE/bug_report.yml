@@ -47,7 +47,7 @@ body:
       label: Sandbox provider
       options:
         - E2B
-        - Tenki
+        - Luxor
         - Runta
         - Not sandbox related (Home session, Web UI, ...)
     validations:

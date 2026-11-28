@@ -1,7 +1,7 @@
 """Sandbox provider abstraction.
 
 A provider creates and drives the sandbox that hosts one thread's ``anka
-serve``. Two implementations exist (E2B, Tenki) and they differ: not every
+serve``. Two implementations exist (E2B, Luxor) and they differ: not every
 runtime can pause, expose ports or inject credentials. The base classes below
 therefore express what a handle supports instead of forcing every provider to
 fake E2B's surface, and the control plane asks for capabilities (see
@@ -84,7 +84,7 @@ class SandboxHandle:
     async def expose(self, port: int, *, ttl: float = 3600) -> str:
         """Public HTTPS URL for a sandbox port (portal, §9.2).
 
-        A provider that assigns a URL per exposure (Tenki) creates or reuses
+        A provider that assigns a URL per exposure (Luxor) creates or reuses
         one here.
         """
         raise Unsupported(f"{type(self).__name__} cannot expose ports")
@@ -109,7 +109,7 @@ class SandboxHandle:
         """Write ``script`` into the sandbox and start it in the background.
 
         The provider knows how its runtime starts a long-lived process (E2B
-        runs it as the user in the background; Tenki needs root to create and
+        runs it as the user in the background; Luxor needs root to create and
         own the home directory first, then drops to the unprivileged user).
         ``path`` is where the script is written, ``log_path`` its log, and
         ``envs`` the sandbox's variables — a provider with no create-time
@@ -173,7 +173,7 @@ class SandboxProvider(Protocol):
         ``min_age`` protects a create that has not yet recorded its sandbox on
         the thread. ``None`` (the default) = the provider cannot enumerate its
         sandboxes, so the sweep skips it; a provider whose sandboxes outlive a
-        lost control-plane row should implement it (Tenki does).
+        lost control-plane row should implement it (Luxor does).
         """
         return None
 
