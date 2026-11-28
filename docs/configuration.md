@@ -15,7 +15,7 @@ Environment variables are for three narrower jobs:
    variable is only read while nothing is stored. Remove the row in the UI and the old env value
    applies again.
 
-The template is [`deploy/env.example`](../deploy/env.example) (documented, in Chinese);
+The template is [`deploy/env.example`](../deploy/env.example), with every variable commented;
 `deploy/install.sh` copies it to `/etc/ankacloud/env`. Real environment variables take precedence
 over a `.env` file (`ankacloud/config.py` calls `load_dotenv()` without overriding).
 

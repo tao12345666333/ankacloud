@@ -84,7 +84,7 @@ systemctl daemon-reload
 systemctl enable "$APP_NAME" >/dev/null
 
 log "done. next steps:"
-log "  1) nano $CONFIG_DIR/env        # 必填: E2B_API_KEY, OR_KEY, OR_URL, OR_MODEL"
+log "  1) nano $CONFIG_DIR/env        # optional: credentials, or add them in the Web UI"
 log "  2) systemctl enable --now $APP_NAME"
-log "  3) journalctl -u $APP_NAME -f  # 看日志"
+log "  3) journalctl -u $APP_NAME -f  # follow the logs"
 log "  4) curl http://127.0.0.1:\${ANKACLOUD_PORT:-8000}/api/health"
