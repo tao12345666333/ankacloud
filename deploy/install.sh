@@ -63,7 +63,7 @@ if [[ ! -f "$CONFIG_DIR/env" ]]; then
     cp deploy/env.example "$CONFIG_DIR/env"
     chmod 600 "$CONFIG_DIR/env"
     chown root:root "$CONFIG_DIR/env"
-    log "created $CONFIG_DIR/env from template -- FILL IN E2B_API_KEY, OR_KEY, OR_MODEL"
+    log "created $CONFIG_DIR/env from template -- optional: fill in credentials, or add them in the Web UI"
 else
     log "keeping existing $CONFIG_DIR/env"
 fi
@@ -84,7 +84,7 @@ systemctl daemon-reload
 systemctl enable "$APP_NAME" >/dev/null
 
 log "done. next steps:"
-log "  1) nano $CONFIG_DIR/env        # 必填: E2B_API_KEY, OR_KEY, OR_URL, OR_MODEL"
+log "  1) nano $CONFIG_DIR/env        # optional: credentials, or add them in the Web UI"
 log "  2) systemctl enable --now $APP_NAME"
-log "  3) journalctl -u $APP_NAME -f  # 看日志"
+log "  3) journalctl -u $APP_NAME -f  # follow the logs"
 log "  4) curl http://127.0.0.1:\${ANKACLOUD_PORT:-8000}/api/health"

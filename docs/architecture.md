@@ -1,0 +1,149 @@
+# How ankacloud works
+
+```
+        Web UI (HTTP/SSE)                     Telegram
+                │                                 │
+                ▼                                 ▼
+┌───────────────────────────────────────────────────────┐
+│ ankacloud control plane (one Python process)          │
+│                                                       │
+│  threads/   sandbox/   events/    memory/             │
+│  SQLite     provider   relay      MemoryAPI           │
+│  home agent (no sandbox: answers, dispatches)         │
+│  reconciler (pause / extend / recreate / archive)     │
+│                                                       │
+│  ~/.config/ankaloop/ <- single source of truth        │
+│                        for memory / persona / skills  │
+└───────┬───────────────────────┬───────────────────────┘
+        │                       │
+        sandbox A               sandbox B (paused)
+        anka serve              anka serve
+        session=A               session=B
+```
+
+## The control plane only commands
+
+One FastAPI process runs the Web API, the memory API, the reconciler and the Telegram polling
+loop at the same time, with no database server and no message queue — a single SQLite file is
+enough. It never runs the agent loop itself; it does exactly four things:
+
+- **thread registry** — threads, projects, messages, the event log
+- **sandbox lifecycle** — create, resume, extend, pause, kill, recreate
+- **message relay and event fan-out** — SSE to the browser, edits to Telegram
+- **memory persistence** — the memory files every sandbox shares
+
+The agent doing the actual work is a stock
+[ankaloop](https://github.com/tao12345666333/ankaloop) inside the sandbox, running `anka serve`
+with the thread id as its `session_id`. Skills, persona and `config.toml` are pushed in when the
+sandbox starts; memory goes back to the control plane over HTTP.
+
+That split is the reason a skill or a workflow you learn here is not locked into this platform:
+the thing answering is ankaloop, unmodified.
+
+## The home agent
+
+A resident session that needs no sandbox (`ankacloud/home/`). It answers questions, looks things up
+in memory, searches the web, reports thread status, and dispatches work with `create_thread` /
+`send_to_thread`. It is the default responder on Telegram when no thread is current, and it owns
+scheduled tasks.
+
+Because it lives inside the control plane it also has **no shell**: it can read memory and thread
+state, not run commands. Work that needs a shell goes to a sandbox thread — which is the point of
+the split, and the reason the home agent can be trusted with dispatch.
+
+New session (`/clear`) drops its conversation context while keeping long-term memory.
+
+## Board view
+
+Every thread is a card in one of five lanes: **Todo**, **In progress**, **Needs you** (the last
+turn failed), **Waiting for you** (the agent answered) and **Done**. The lane is derived from the
+thread's last turn on every read — it is never stored, so it cannot go stale.
+
+## Memory model
+
+The control plane owns `ANKACLOUD_CONFIG_DIR` (`~/.config/ankaloop` by default) and that directory
+is the single source of truth for:
+
+- `MEMORY.md` — consolidated long-term memory, shared by every thread
+- `SOUL.md` / `IDENTITY.md` — persona
+- `skills/`, `commands/`, `hooks/`, `agents/`, `AGENTS.md` — reusable capability definitions
+- `memory.db` — facts and the searchable event log
+
+A sandbox reads and writes that memory through an HTTP memory API, authenticated with
+`HMAC(token, thread_id)`. So:
+
+- **one memory, continuous across tasks** — a thread you open next week still knows what you
+  decided last month;
+- **per-thread isolation** — a sandbox can read its own thread's notes plus global memory and the
+  persona (read-only), and write only into its own namespace;
+- **no leak into the agent's prompt** — a sandbox cannot read other threads' raw event logs;
+- **archiving folds conclusions back** — archiving a thread triggers a dreamer pass that
+  consolidates what it learned into the global MEMORY.md.
+
+The dreamer also runs on a timer (`DREAM_INTERVAL_MINUTES`), so long conversations get compacted
+without archiving anything.
+
+## Sandbox lifecycle
+
+The reconciler ticks every minute:
+
+| State | Action |
+| --- | --- |
+| turn running | extend the sandbox timeout so a long turn is not reaped |
+| idle | pause after `IDLE_PAUSE_MINUTES` (resume is automatic on the next message); a provider without `pause` is killed instead |
+| paused | kill after `PAUSED_KILL_HOURS` — paused snapshots still cost money, and the session is already backed up |
+| lost | recreate from the control-plane session backup |
+| archived | make sure no sandbox leaked past `archive()` |
+
+Once every ten minutes it also terminates sandboxes no thread points at (an archived thread whose
+kill failed, a create that never recorded its id, a database restored from backup). Providers that
+cannot enumerate their sandboxes are skipped.
+
+Sandboxes are disposable by design: destroying one loses nothing but the time to recreate it.
+
+## Sandbox providers
+
+The control plane asks a provider for **capabilities** rather than assuming E2B's. A runtime that
+cannot pause still works (its idle sandboxes are killed and recreated), and one that cannot inject
+network rules gets project secrets as environment variables instead. The catalogue lives in
+`ankacloud/sandbox/catalog.py` and drives both the runner and the Web UI form.
+
+Verified today: **E2B** (cloud and self-hosted), **Tenki**, **Runta**. A self-hosted E2B is
+declared as a custom provider and is presented as unverified, because that exact deployment has not
+been exercised here.
+
+## GitHub
+
+Per project, the agent clones the repo, works on its own branch and opens a PR with
+`gh pr create`. Credentials come from a GitHub App **user token** (refreshed automatically, commits
+attributed to you) or a PAT. The token never enters the sandbox: the provider's egress proxy
+injects it for the hosts that need it, and the sandbox only sees a placeholder.
+
+Commit identity and the `Ankacloud-Thread` trailer are written by the control plane into a
+`.gitconfig` plus a `prepare-commit-msg` hook, so every commit is traceable to a thread without the
+agent having to remember anything.
+
+## Package layout
+
+```
+ankacloud/
+  main.py       app wiring, lifespan, web auth middleware
+  threads.py    session state machine, turn lifecycle
+  runner.py     creates the sandbox and drives one turn
+  reconciler.py pause / extend / recreate / archive / orphan sweep
+  store.py      SQLite: threads, events, providers, settings
+  events.py     event bus + SSE fan-out
+  sandbox/      provider catalogue + E2B / Tenki / Runta, lifecycle settings
+  memory/       memory API, profile push, dreamer
+  home/         the resident home agent and its tools
+  channels/     Telegram channel, completion notifications
+  github/       App/OAuth credentials, bootstrap, commit trailers
+  projects.py   repository + shared env/secrets
+  providers.py  LLM providers and their models
+  settings.py   settings the Web UI owns (env as fallback)
+  web/          routes + the no-build frontend (static/)
+deploy/         systemd, nginx, docker-compose, env template
+```
+
+See [CONTRIBUTING.md](../CONTRIBUTING.md) for conventions and
+[configuration.md](configuration.md) for every setting.

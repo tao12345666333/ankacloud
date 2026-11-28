@@ -84,8 +84,14 @@ Chinese is fine in private chat, not in repository text.
 
 ## Documentation
 
-- Behavior-level changes should update [README.md](README.md) or [deploy/README.md](deploy/README.md) as appropriate.
-- New environment variables must be registered in `deploy/env.example` (keep it consistent with `ankacloud/config.py`).
+- [README.md](README.md) stays short: it is the pitch plus a quick start. Depth belongs in `docs/` —
+  [configuration](docs/configuration.md), [deployment](docs/deployment.md),
+  [telegram](docs/telegram.md), [architecture](docs/architecture.md) — or in
+  [deploy/README.md](deploy/README.md) for bare-metal operations.
+- Behavior-level changes should update the matching page under `docs/`; UI-only or wording changes
+  need no doc change.
+- New environment variables must be registered in `deploy/env.example` (keep it consistent with
+  `ankacloud/config.py`) and described in `docs/configuration.md`.
 
 ## Security
 

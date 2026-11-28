@@ -14,9 +14,9 @@ Python >= 3.11; tooling goes through uv only — do not install packages manuall
 
 ## Environment / configuration
 
-- All configuration comes from environment variables (`ankacloud/config.py` calls `load_dotenv()` to read `.env`; real environment variables take precedence over `.env`).
+- Almost everything is configured in the Web UI and stored in SQLite: sandbox providers, model providers, projects, skills, MCP servers, Telegram, notifications, the memory token (`ankacloud/settings.py`, `sandbox/settings.py`, `providers.py`). The environment is only the **fallback** for those, and the sole source for a few (listen address, DB path, `ANKACLOUD_WEB_TOKEN`, GitHub App credentials, per-turn budgets). `ankacloud/config.py` calls `load_dotenv()` to read `.env`; real environment variables take precedence over `.env`. See `docs/configuration.md`.
 - Template: `deploy/env.example` (the deploy path `/var/lib/ankacloud` applies to bare-metal systemd deploys; use local paths such as `./ankacloud.db` and `~/.config/ankaloop` for local development).
-- `.agents/setup` generates a local `.env` (empty secrets) when no sandbox provider key is set: empty secrets are enough to run the unit tests and start the Web UI, but actually creating sandboxes / calling LLMs requires `E2B_API_KEY` (or another configured sandbox provider), `OR_KEY`, and `OR_MODEL`.
+- `.agents/setup` generates a local `.env` (empty secrets) when no sandbox provider key is set: empty secrets are enough to run the unit tests and start the Web UI, but actually creating sandboxes / calling LLMs requires a sandbox provider and a model provider — configured in the Web UI, or via `E2B_API_KEY` / `OR_KEY` / `OR_MODEL` in the environment.
 - `ANKACLOUD_WEB_TOKEN` empty = Web API is unauthenticated (acceptable for local development only).
 
 ## Verification

@@ -1,18 +1,19 @@
 # Bare-metal deployment (systemd)
 
 A single-process FastAPI control plane with SQLite, and no external dependencies such as a database
-or a message queue; sandboxes run in the E2B cloud, so the machine only needs a Python environment
-and network access. Running `ankacloud` from a venv under systemd is therefore enough — no Docker
-required.
+or a message queue; sandboxes run in a cloud sandbox provider (E2B by default), so the machine only
+needs a Python environment and network access. Running `ankacloud` from a venv under systemd is
+therefore enough — no Docker required.
 
 Prefer containers? Every release also ships `ghcr.io/tao12345666333/ankacloud`; see
-[Run with Docker](../README.md#run-with-docker) and [docker-compose.yml](docker-compose.yml).
+[Run with Docker](../docs/deployment.md#docker) and [docker-compose.yml](docker-compose.yml).
 
 ## Directory layout
 
 ```
 /opt/ankacloud          git checkout + .venv (created by uv sync; the service only reads it)
-/etc/ankacloud/env      environment file (0600, owned by root; E2B_API_KEY etc. required)
+/etc/ankacloud/env      environment file (0600, owned by root); optional — credentials can be
+                        added in the Web UI instead
 /var/lib/ankacloud      service user's home: SQLite db + ~/.config/ankaloop memory
 /etc/systemd/system/ankacloud.service
 ```
@@ -39,10 +40,15 @@ renders [ankacloud.service](ankacloud.service) and enables it (without starting 
 After installing:
 
 ```bash
-sudo nano /etc/ankacloud/env     # required: E2B_API_KEY, OR_KEY, OR_URL, OR_MODEL; ANKACLOUD_WEB_TOKEN recommended
+sudo nano /etc/ankacloud/env     # optional: E2B_API_KEY / OR_* / ANKACLOUD_WEB_TOKEN
 sudo systemctl enable --now ankacloud
 curl http://127.0.0.1:8000/api/health   # {"ok": true}
 ```
+
+With the env file left empty the control plane still starts and serves the Web UI; add a sandbox
+provider and a model provider in **Settings** to make threads run. `ANKACLOUD_WEB_TOKEN` is
+recommended as soon as the service is reachable from anywhere but localhost — see
+[security notes](../docs/deployment.md#security-notes).
 
 ## Routine updates
 
