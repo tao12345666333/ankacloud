@@ -63,7 +63,7 @@ if [[ ! -f "$CONFIG_DIR/env" ]]; then
     cp deploy/env.example "$CONFIG_DIR/env"
     chmod 600 "$CONFIG_DIR/env"
     chown root:root "$CONFIG_DIR/env"
-    log "created $CONFIG_DIR/env from template -- FILL IN E2B_API_KEY, OR_KEY, OR_MODEL"
+    log "created $CONFIG_DIR/env from template -- optional: fill in credentials, or add them in the Web UI"
 else
     log "keeping existing $CONFIG_DIR/env"
 fi

@@ -1,0 +1,162 @@
+# Configuration
+
+Everything you normally need — sandbox providers, model providers, projects, skills, MCP
+servers, Telegram, notifications, the memory API — is configured **in the Web UI**
+(`http://127.0.0.1:8000` → **Settings**) and stored in SQLite. No environment variable is
+required to get a working control plane.
+
+Environment variables are for three narrower jobs:
+
+1. **First-boot automation** — a container or Ansible playbook that should come up already
+   configured, without clicking through the UI.
+2. **Values that have no UI** — listen address, database path, the Web API token, GitHub App
+   credentials, per-turn budgets.
+3. **A fallback** — for every setting the Web UI also owns, the stored value wins; the environment
+   variable is only read while nothing is stored. Remove the row in the UI and the old env value
+   applies again.
+
+The template is [`deploy/env.example`](../deploy/env.example) (documented, in Chinese);
+`deploy/install.sh` copies it to `/etc/ankacloud/env`. Real environment variables take precedence
+over a `.env` file (`ankacloud/config.py` calls `load_dotenv()` without overriding).
+
+> `deploy/env.example` must list every variable `ankacloud/config.py` reads — a test enforces it.
+> Add new variables there, not only in this document.
+
+## Precedence
+
+```
+Web UI (SQLite)  →  environment variable  →  built-in default
+```
+
+Two consequences worth knowing:
+
+- Saving a value in the UI applies **immediately** for everything the control plane reads per
+  request (LLM provider, sandbox provider, lifecycle timings, Telegram, notifications, memory
+  token). It does **not** retroactively change sandboxes that already exist — a sandbox gets its
+  model/credentials at creation time, so a running sandbox picks up a new provider only when it is
+  recreated.
+- Where a panel can tell the difference, it says so: the Sandbox form marks a field that is still
+  falling back to the environment, and Settings → Security labels the memory token's source.
+
+## Set in the Web UI
+
+| Where | What |
+| --- | --- |
+| Settings → **Sandbox** | Sandbox provider rows (E2B, Tenki, Runta, or a self-hosted E2B): API key plus whatever that runtime needs (endpoint, template/image, default machine size), and which row is the default. |
+| Settings → **Sandbox** → *Sandbox lifecycle & size* | Sandbox lifetime, pause-after-idle, kill-paused-after, default vCPU / RAM (the size applies only to providers that can size a sandbox per thread — Tenki and Runta; an E2B sandbox takes its size from its template's build) |
+| Settings → **Model providers** | Any OpenAI-compatible endpoint (OpenRouter, a gateway, a local vLLM) or a native Anthropic/Gemini provider: api type, base URL, key, models with context/output limits and reasoning effort, which one is the global default |
+| Settings → **Projects** | Per repository: repo URL, default branch, sandbox provider, template, model provider, machine size (sizing providers only), shared env/secrets, sidebar colour |
+| Settings → **Skills** / **MCP servers** | File-backed skills and remote MCP servers |
+| Settings → **Telegram** | Channel bot token and the allowlist of user ids |
+| Settings → **Notifications** | The separate "thread finished" bot token and chat ids |
+| Settings → **Memory & persona** | MEMORY.md / SOUL.md / IDENTITY.md and facts |
+| Settings → **Security** | The memory API token (HMAC), the public URL, and this browser's Web API token |
+| Settings → **GitHub** | "Connect GitHub" (GitHub App OAuth), repository picker |
+
+## Environment reference
+
+### Required for a working install
+
+Nothing. A container or a checkout starts and serves the Web UI with no variables at all; every
+missing credential is one you can add in the UI afterwards. The variables below exist because most
+deployments prefer to inject them.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `E2B_API_KEY` | empty | E2B API key. Used as the environment-derived E2B provider when no sandbox provider row is the default. |
+| `TENKI_API_KEY` / `RUNTA_API_KEY` | empty | Same fallback for a Tenki / Runta provider row whose key field is left empty (unattended installs). |
+| `OR_KEY` | empty | LLM key, used when no model provider row is the global default. |
+| `OR_URL` | empty | LLM base URL, e.g. `https://openrouter.ai/api/v1`. A bare host, an API root and a full `/chat/completions` URL all work. |
+| `OR_MODEL` | `gpt-5.5` | Model name, e.g. `openai/gpt-4o`, `anthropic/claude-sonnet-4`. |
+
+### Control plane
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `ANKACLOUD_HOST` | `127.0.0.1` (`0.0.0.0` in the image) | Listen address |
+| `ANKACLOUD_PORT` | `8000` | Listen port |
+| `ANKACLOUD_DB` | `./ankacloud.db` (`/data/ankacloud.db` in the image) | SQLite file |
+| `ANKACLOUD_CONFIG_DIR` | `~/.config/ankaloop` | Memory / skills / persona — the single source of truth pushed into every sandbox |
+| `ANKACLOUD_WEB_TOKEN` | empty | Bearer token for `/api/*` and `/portal/*`. Empty = open API, acceptable only on localhost or behind tailnet auth. See [deployment](deployment.md#security-notes) for the live-stream caveat. |
+| `ANKACLOUD_LOG_LEVEL` | `INFO` | Log level |
+
+### Per-turn budgets and liveness
+
+These widen ankaloop's defaults so a long task is not cut off mid-way. They have no UI.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `SANDBOX_BASH_TOOL_LIMIT` | `500` | bash calls per turn; ankaloop's own default (100) forces a final answer too early. `0` = unlimited. |
+| `SANDBOX_LLM_REQUEST_TIMEOUT_SECONDS` | `600` | LLM request timeout inside the sandbox |
+| `SANDBOX_LLM_MAX_RETRIES` | `8` | Retries for transient LLM errors |
+| `SANDBOX_LLM_RETRY_BASE_DELAY_SECONDS` | `2.0` | Exponential-backoff base |
+| `TURN_STALL_SECONDS` | `3600` | A turn whose event stream is silent this long is treated as stalled and finalized through the dropped-stream path. `0` disables the watchdog. |
+| `TURN_STALL_RECOVER_SECONDS` | `600` | After a stall, how long the real outcome is polled before it is recorded as `turn.error` |
+| `SANDBOX_SETUP_TIMEOUT_SECONDS` | `900` | Timeout for `.agents/setup` in a fresh sandbox |
+| `DREAM_INTERVAL_MINUTES` | `360` | Memory consolidation interval; `0` disables the dreamer (archiving then triggers nothing either) |
+| `ANKACLOUD_SKILLS_DEFAULT_BIND_MAX` | `20` | Up to this many skills, an unbound thread mounts all of them; above it, only explicitly bound ones. `0` disables default binding. |
+
+### Memory API
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `ANKACLOUD_MEMORY_TOKEN` | empty | HMAC key for per-thread memory tokens. Empty = the memory API is off and each sandbox keeps ankaloop's local memory. |
+| `ANKACLOUD_PUBLIC_URL` | empty | How sandboxes reach this control plane (memory callback, OAuth callback, commit trailers) |
+| `ANKACLOUD_MEMORY_PUBLIC_URL` | empty | Separately exposed memory API, when the UI lives on a private network |
+
+A sandbox receives only `HMAC(token, thread_id)`: it can read its own thread's notes, the global
+MEMORY.md/facts and the persona (read-only), and write only into its own namespace. It cannot read
+the event log of other threads, and the token stops working once the thread is archived.
+
+### Telegram
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `TELEGRAM_BOT_TOKEN` | empty | Channel bot; without it the channel does not start |
+| `TELEGRAM_ALLOWED_USER_IDS` | empty | Comma-separated ids allowed to talk to the bot; empty serves nobody |
+| `TELEGRAM_STREAM_INTERVAL_SECONDS` | `1.5` | Minimum interval between edits of a streaming reply |
+| `TELEGRAM_STREAM_MIN_CHARS` | `40` | New characters needed to trigger an edit |
+| `NOTIFY_TELEGRAM_BOT_TOKEN` | empty | Bot for "thread finished" pushes, deliberately separate from the channel bot |
+| `NOTIFY_TELEGRAM_CHAT_IDS` | empty | Recipients of those pushes (a user id, or a negative id for a group) |
+| `NOTIFY_TELEGRAM_API_BASE` | `https://api.telegram.org` | Self-hosted Bot API server |
+
+### GitHub
+
+The preferred credential is a GitHub App user token: commits are attributed to you and the token
+refreshes automatically. A PAT works as a fallback.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `GITHUB_APP_CLIENT_ID` / `GITHUB_APP_CLIENT_SECRET` | empty | OAuth client of the App; setting both enables "Connect GitHub" |
+| `GITHUB_APP_ID` | empty | Optional: lets Projects → "From GitHub" list repositories without OAuth (signed App JWT) |
+| `GITHUB_APP_PRIVATE_KEY_FILE` | empty | Path to the App's `.pem` (recommended; a systemd `EnvironmentFile` cannot hold newlines) |
+| `GITHUB_APP_PRIVATE_KEY` | empty | The PEM inline, newlines written as literal `\n` |
+| `GITHUB_APP_SLUG` | empty | Used to build the "grant more repositories" link |
+| `GITHUB_TOKEN` | empty | PAT fallback (Contents / Pull requests read-write) |
+| `GIT_AUTHOR_NAME` / `GIT_AUTHOR_EMAIL` | empty | Commit identity; empty uses the credential's GitHub profile |
+
+The real GitHub token never enters the sandbox: it is injected by the E2B egress proxy for hosts
+that need it.
+
+### E2B specifics
+
+Only needed when you are not configuring E2B as a provider row in the UI.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `E2B_DOMAIN` | empty | Self-hosted E2B domain (empty = E2B cloud) |
+| `E2B_TEMPLATE` | empty | Template name; its build fixes the machine size (`deploy/template/build.py`) |
+| `E2B_USE_CUSTOM_TEMPLATE` | `0` | `1` only when the template's start command already runs `anka serve`. Note that a start command does not receive the sandbox envs (including its `ANKA_API_KEY`), so such a server comes up unauthenticated — prefer `0`. |
+
+## LLM variable fallbacks
+
+`OR_*` is the control plane's shorthand; these are the ankaloop names it maps to, and they apply
+only when the corresponding `OR_*` value is empty. Most deployments never set them.
+
+| Variable | Falls back from |
+| --- | --- |
+| `OPENAI_API_KEY` | `OR_KEY` |
+| `ANKA_OPENAI_BASE` | `OR_URL` |
+| `ANKA_CHAT_MODEL` | `OR_MODEL` |
+| `ANKA_API_TYPE` | provider's api type (default `openai`) |
+| `ANKA_REASONING_EFFORT` | provider's effort (default `high`) |
