@@ -16,7 +16,7 @@ from ankacloud.github.credentials import Token
 from ankacloud.runner import AgentRunner
 from ankacloud.sandbox.e2b import E2BSandboxProvider
 from ankacloud.sandbox.providers import SandboxProviderService
-from ankacloud.sandbox.tenki import TenkiSandboxProvider
+from ankacloud.sandbox.luxor import LuxorSandboxProvider
 
 
 class FakeCredentials:
@@ -118,8 +118,8 @@ def test_empty_provider_fields_fall_back_to_env(config):
 
 
 def test_non_e2b_provider_has_no_channel(config):
-    assert e2b_opts(TenkiSandboxProvider({"api_key": "tk"}), config) is None
-    assert secrets_channel(TenkiSandboxProvider({"api_key": "tk"}), config) is None
+    assert e2b_opts(LuxorSandboxProvider({"api_key": "lx"}), config) is None
+    assert secrets_channel(LuxorSandboxProvider({"api_key": "lx"}), config) is None
 
 
 # -- per-call resolution in the runner -------------------------------------
@@ -163,10 +163,10 @@ async def test_provider_edit_applies_to_the_next_sandbox(config, store, recorded
 
 
 async def test_non_e2b_provider_skips_the_secret_injection(config, store, recorded):
-    """A Tenki sandbox must not get E2B secrets, and says why."""
+    """A Luxor sandbox must not get E2B secrets, and says why."""
     seed_project(store)
-    store.create_sandbox_provider(name="tenki", kind="tenki", is_default=True,
-                                  provider_id="sp-tenki", settings={"api_key": "tk_x"})
+    store.create_sandbox_provider(name="luxor", kind="luxor", is_default=True,
+                                  provider_id="sp-luxor", settings={"api_key": "lx_x"})
     runner = make_runner(config, store)
 
     thread = seed_thread(store)
@@ -205,8 +205,8 @@ async def test_rotation_targets_the_threads_e2b_provider(config, store, recorded
 
 async def test_non_e2b_thread_does_not_rotate(config, store, recorded):
     seed_project(store)
-    store.create_sandbox_provider(name="tenki", kind="tenki", is_default=True,
-                                  provider_id="sp-tenki", settings={"api_key": "tk_x"})
+    store.create_sandbox_provider(name="luxor", kind="luxor", is_default=True,
+                                  provider_id="sp-luxor", settings={"api_key": "lx_x"})
     runner = make_runner(config, store)
     runner.credentials = RotatingCreds()
 
@@ -217,8 +217,8 @@ async def test_non_e2b_thread_does_not_rotate(config, store, recorded):
 
 async def test_non_e2b_thread_destroys_only_the_record(config, store, recorded):
     seed_project(store)
-    store.create_sandbox_provider(name="tenki", kind="tenki", is_default=True,
-                                  provider_id="sp-tenki", settings={"api_key": "tk_x"})
+    store.create_sandbox_provider(name="luxor", kind="luxor", is_default=True,
+                                  provider_id="sp-luxor", settings={"api_key": "lx_x"})
     runner = make_runner(config, store)
     thread = seed_thread(store)
     store.update_thread(thread["id"], github_secret="ankacloud-gh-t-1234abcd")

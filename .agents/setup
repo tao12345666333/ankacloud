@@ -47,7 +47,7 @@ timed "uv sync" uv sync --frozen
 # deploy/env.example with local paths (deploy-only paths under
 # /var/lib/ankacloud are unwritable in a sandbox). load_dotenv() does not
 # override real env vars, so injected secrets always win over the .env template.
-if [[ -n "${E2B_API_KEY:-}" || -n "${TENKI_API_KEY:-}" ]]; then
+if [[ -n "${E2B_API_KEY:-}" || -n "${LUXOR_API_KEY:-}" || -n "${TENKI_API_KEY:-}" ]]; then
   log "sandbox provider key present in environment; not creating .env"
 elif [[ ! -f .env ]]; then
   cp -- deploy/env.example .env

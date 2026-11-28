@@ -13,29 +13,29 @@ from ankacloud.sandbox.providers import (
 )
 
 
-def test_e2b_can_pause_but_tenki_cannot():
+def test_e2b_can_pause_but_luxor_cannot():
     assert supports("e2b", "pause")
     assert supports("e2b", "network_rules")
-    assert not supports("tenki", "pause")
-    assert supports("tenki", "sizing")
-    assert not supports("tenki", "network_rules")
-    assert supports("tenki", "ports")
+    assert not supports("luxor", "pause")
+    assert supports("luxor", "sizing")
+    assert not supports("luxor", "network_rules")
+    assert supports("luxor", "ports")
 
 
 def test_settings_are_masked_and_default_round_trips(store, config):
     svc = SandboxProviderService(store, config)
-    created = svc.create({"name": "tenki", "kind": "tenki",
-                          "settings": {"api_key": "tk_secret", "cpu_cores": 4}})
+    created = svc.create({"name": "luxor", "kind": "luxor",
+                          "settings": {"api_key": "lx_secret", "cpu_cores": 4}})
     masked = mask_sandbox_provider(created)
-    assert masked["settings"]["api_key"] == {"len": len("tk_secret")}
+    assert masked["settings"]["api_key"] == {"len": len("lx_secret")}
     assert masked["settings"]["cpu_cores"] == "4"
     assert masked["settings"]["default"] == "0"
-    assert masked["settings"]["base_url"] == "https://api.tenki.cloud"
+    assert masked["settings"]["base_url"] == "https://api.luxor.ai"
 
     # a masked round trip keeps the key and flips the default via the setting
     updated = svc.update(created["id"], {"settings": {
         "api_key": masked["settings"]["api_key"], "default": True}})
-    assert updated["settings"]["api_key"] == "tk_secret"
+    assert updated["settings"]["api_key"] == "lx_secret"
     assert updated["is_default"] is True
     # the "default" setting is a row field, not stored in settings
     assert "default" not in updated["settings"] or updated["settings"].get("default") != "1"
@@ -45,12 +45,12 @@ def test_kind_cannot_change(store, config):
     svc = SandboxProviderService(store, config)
     created = svc.create({"name": "e2b", "kind": "e2b"})
     with pytest.raises(Exception) as exc:
-        svc.update(created["id"], {"kind": "tenki"})
+        svc.update(created["id"], {"kind": "luxor"})
     assert "cannot change" in str(exc.value)
 
 
 def test_resolve_project_then_default_then_env(store, config):
-    store.create_sandbox_provider(name="t", kind="tenki", settings={},
+    store.create_sandbox_provider(name="t", kind="luxor", settings={},
                                   is_default=True, provider_id="sp-t")
     assert resolve_provider_row(store, None)["id"] == "sp-t"
     # project wins
@@ -71,7 +71,7 @@ def test_resolve_project_then_default_then_env(store, config):
 
 def test_catalog_is_the_single_source_for_capabilities():
     kinds = {k.kind for k in VERIFIED.values()}
-    assert kinds == {"e2b", "tenki", "runta"}
+    assert kinds == {"e2b", "luxor", "runta"}
     assert kind_spec("e2b").capabilities
     # Every verified kind asks only for its API key up front.
     for spec in VERIFIED.values():
@@ -110,9 +110,9 @@ def test_custom_provider_needs_a_known_base_kind(store, config):
     assert "based on" in str(exc.value)
 
 
-@pytest.mark.parametrize("kind", ["tenki", "runta"])
+@pytest.mark.parametrize("kind", ["luxor", "runta"])
 def test_only_e2b_has_a_custom_variant(store, config, kind):
-    """Tenki and Runta have no compatible implementation to point at."""
+    """Luxor and Runta have no compatible implementation to point at."""
     svc = SandboxProviderService(store, config)
     assert kind_spec(kind).customizable is False
     with pytest.raises(Exception) as exc:
@@ -144,10 +144,10 @@ def test_verified_rows_pin_their_endpoint(store, config):
     updated = svc.update("sp-legacy", {"settings": {"domain": "other.example.com"}})
     assert updated["settings"]["domain"] == "e2b.example.com"
 
-    tenki = svc.create({"name": "tenki", "kind": "tenki", "settings": {"api_key": "tk"}})
-    assert tenki["settings"]["base_url"] == "https://api.tenki.cloud"
-    updated = svc.update(tenki["id"], {"settings": {"base_url": "https://evil.example.com"}})
-    assert updated["settings"]["base_url"] == "https://api.tenki.cloud"
+    luxor = svc.create({"name": "luxor", "kind": "luxor", "settings": {"api_key": "lx"}})
+    assert luxor["settings"]["base_url"] == "https://api.luxor.ai"
+    updated = svc.update(luxor["id"], {"settings": {"base_url": "https://evil.example.com"}})
+    assert updated["settings"]["base_url"] == "https://api.luxor.ai"
 
     runta = svc.create({"name": "runta", "kind": "runta", "settings": {"api_key": "rt"}})
     updated = svc.update(runta["id"], {"settings": {"base_url": "https://evil.example.com"}})
@@ -215,12 +215,12 @@ def test_web_routes_serve_the_catalog_and_a_custom_provider(tmp_path, monkeypatc
     client = TestClient(app)
 
     kinds = client.get("/api/sandbox-providers/catalog").json()["kinds"]
-    assert {k["kind"] for k in kinds} == {"e2b", "tenki", "runta"}
+    assert {k["kind"] for k in kinds} == {"e2b", "luxor", "runta"}
     assert all(k["verified"] for k in kinds)
     assert all(k["required"] == ["api_key"] for k in kinds)
 
     assert {k["kind"]: k["customizable"] for k in kinds} == {
-        "e2b": True, "tenki": False, "runta": False}
+        "e2b": True, "luxor": False, "runta": False}
 
     created = client.post("/api/sandbox-providers", json={
         "name": "mine", "kind": "e2b", "custom": True,
@@ -237,7 +237,7 @@ def test_runta_declares_the_capabilities_it_was_verified_with():
     spec = kind_spec("runta")
     assert spec.verified is True
     assert {"pause", "files", "ports", "sizing", "templates"} <= spec.capabilities
-    # No provider-side credential injection: like Tenki, the token goes in env.
+    # No provider-side credential injection: like Luxor, the token goes in env.
     assert "network_rules" not in spec.capabilities
 
 
@@ -407,7 +407,7 @@ def test_e2b_template_edit_keeps_the_pinned_endpoint(store, config):
     assert build_provider(off).default_template() == "my-anka-serve"
 
 
-class _FakeTenkiSession:
+class _FakeLuxorSession:
     def __init__(self, sandbox_id, *, sticky=False):
         self.id = sandbox_id
         self.info = SimpleNamespace(sticky=sticky)
@@ -421,7 +421,7 @@ class _FakeTenkiSession:
         self.updated = fields
 
 
-class _FakeTenkiClient:
+class _FakeLuxorClient:
     def __init__(self, session):
         self.session = session
 
@@ -432,18 +432,18 @@ class _FakeTenkiClient:
         pass
 
 
-def _tenki_provider(monkeypatch, client, settings=None):
-    from ankacloud.sandbox import tenki
+def _luxor_provider(monkeypatch, client, settings=None):
+    from ankacloud.sandbox import luxor
 
-    provider = tenki.TenkiSandboxProvider({"api_key": "tk_x", **(settings or {})})
+    provider = luxor.LuxorSandboxProvider({"api_key": "lx_x", **(settings or {})})
     monkeypatch.setattr(provider, "_client", lambda: client)
     return provider
 
 
-async def test_tenki_never_creates_a_sticky_session(monkeypatch):
+async def test_luxor_never_creates_a_sticky_session(monkeypatch):
     """Regression: sticky sessions have no deadline, so a lost control-plane
     row billed the sandbox until it was terminated by hand."""
-    from ankacloud.sandbox import tenki
+    from ankacloud.sandbox import luxor
 
     captured = {}
 
@@ -455,7 +455,7 @@ async def test_tenki_never_creates_a_sticky_session(monkeypatch):
         async def close(self):
             pass
 
-    provider = tenki.TenkiSandboxProvider({"api_key": "tk_x"})
+    provider = luxor.LuxorSandboxProvider({"api_key": "lx_x"})
     monkeypatch.setattr(provider, "_client", lambda: Client())
 
     with pytest.raises(RuntimeError):
@@ -466,21 +466,21 @@ async def test_tenki_never_creates_a_sticky_session(monkeypatch):
     assert captured["max_duration"] >= 3600
 
 
-async def test_tenki_extends_a_session_and_unsticks_a_legacy_one(monkeypatch):
-    fresh = _FakeTenkiSession("sbx-1")
-    provider = _tenki_provider(monkeypatch, _FakeTenkiClient(fresh))
+async def test_luxor_extends_a_session_and_unsticks_a_legacy_one(monkeypatch):
+    fresh = _FakeLuxorSession("sbx-1")
+    provider = _luxor_provider(monkeypatch, _FakeLuxorClient(fresh))
     await provider.set_timeout("sbx-1", timeout=600)
     assert fresh.extended == 600 and fresh.updated is None
 
-    legacy = _FakeTenkiSession("sbx-2", sticky=True)
-    provider = _tenki_provider(monkeypatch, _FakeTenkiClient(legacy))
+    legacy = _FakeLuxorSession("sbx-2", sticky=True)
+    provider = _luxor_provider(monkeypatch, _FakeLuxorClient(legacy))
     await provider.set_timeout("sbx-2", timeout=600)
     assert legacy.updated["sticky"] is False
     assert legacy.updated["max_duration"] >= 600
 
 
-async def test_tenki_defaults_to_two_cores_and_two_gib(monkeypatch):
-    from ankacloud.sandbox import tenki
+async def test_luxor_defaults_to_two_cores_and_two_gib(monkeypatch):
+    from ankacloud.sandbox import luxor
 
     captured = {}
 
@@ -492,7 +492,7 @@ async def test_tenki_defaults_to_two_cores_and_two_gib(monkeypatch):
         async def close(self):
             pass
 
-    provider = tenki.TenkiSandboxProvider({"api_key": "tk_x"})
+    provider = luxor.LuxorSandboxProvider({"api_key": "lx_x"})
     monkeypatch.setattr(provider, "_client", lambda: Client())
 
     with pytest.raises(RuntimeError):
@@ -636,27 +636,132 @@ def test_other_kinds_have_no_template_catalog(store, config):
     import asyncio
 
     svc = SandboxProviderService(store, config, lambda k: None)
-    listed = asyncio.run(svc.templates({"kind": "tenki", "settings": {"api_key": "tk"}}))
+    listed = asyncio.run(svc.templates({"kind": "luxor", "settings": {"api_key": "lx"}}))
     assert listed == []
     assert asyncio.run(svc.template_size("sp-missing", "x")) is None
 
 
-@pytest.mark.parametrize("memory_mb", [2, 127])
-def test_a_default_memory_the_provider_would_reject_is_refused(store, config, memory_mb):
+@pytest.mark.parametrize("memory_mb", [2, 255])
+def test_a_default_memory_below_the_platform_floor_is_refused(store, config, memory_mb):
     """A project without its own ram_mb inherits this, so it gets the same bound."""
     svc = SandboxProviderService(store, config)
     with pytest.raises(SandboxProviderError) as err:
-        svc.create({"name": "tenki", "kind": "tenki",
-                    "settings": {"api_key": "tk_x", "memory_mb": memory_mb}})
+        svc.create({"name": "luxor", "kind": "luxor",
+                    "settings": {"api_key": "lx_x", "memory_mb": memory_mb}})
     assert err.value.status == 400
-    assert "128" in err.value.detail and "2048" in err.value.detail
+    assert "256" in err.value.detail and "524288" in err.value.detail
+
+
+def test_a_default_memory_off_the_platform_step_is_refused(store, config):
+    """2050 is even and accepted by the SDK, but the platform allocates in
+    128 MiB steps and terminates such a machine at create."""
+    svc = SandboxProviderService(store, config)
+    with pytest.raises(SandboxProviderError) as err:
+        svc.create({"name": "luxor", "kind": "luxor",
+                    "settings": {"api_key": "lx_x", "memory_mb": 2050}})
+    assert err.value.status == 400
+    assert "128" in err.value.detail and "step" in err.value.detail
 
 
 def test_a_default_memory_inside_the_bound_is_kept_and_e2b_is_unbounded(store, config):
     svc = SandboxProviderService(store, config)
-    assert svc.create({"name": "tenki", "kind": "tenki",
-                       "settings": {"api_key": "tk_x", "memory_mb": 128}})["settings"]["memory_mb"] == "128"
+    assert svc.create({"name": "luxor", "kind": "luxor",
+                       "settings": {"api_key": "lx_x", "memory_mb": 256}})["settings"]["memory_mb"] == "256"
     assert svc.create({"name": "e2b", "kind": "e2b",
                        "settings": {"api_key": "ek_x", "template": "t"}})["settings"]["template"] == "t"
     e2b_row = svc.create({"name": "e2b2", "kind": "e2b", "settings": {"api_key": "ek_x"}})
     assert svc.update(e2b_row["id"], {"settings": {"template": "x"}})["settings"]["template"] == "x"
+
+
+def test_luxor_key_falls_back_to_the_environment_with_the_old_name_last(store, monkeypatch):
+    """``LUXOR_API_KEY`` wins over ``TENKI_API_KEY``; either is enough.
+
+    The rebrand renamed the variable, so an unattended install configured
+    before it still has the key under the old name. Precedence follows the
+    SDK's own order: every ``LUXOR_*`` name before its ``TENKI_*`` fallback.
+    """
+    from ankacloud.config import Config
+
+    monkeypatch.delenv("E2B_API_KEY", raising=False)
+    env: dict[str, str] = {}
+    svc = SandboxProviderService(store, Config(), lambda k: env.get(k))
+    store.create_sandbox_provider(name="luxor", kind="luxor", is_default=True,
+                                  provider_id="sp-luxor", settings={"api_key": ""})
+
+    assert svc._env_key("luxor") == ""
+    assert svc.available() is False
+
+    env["TENKI_API_KEY"] = "tk_old"
+    assert svc._env_key("luxor") == "tk_old"
+    assert svc.available() is True
+    assert svc._live({"kind": "luxor"}, "sp-luxor").settings["api_key"] == "tk_old"
+
+    env["LUXOR_API_KEY"] = "lx_new"
+    assert svc._env_key("luxor") == "lx_new"
+    assert svc._live({"kind": "luxor"}, "sp-luxor").settings["api_key"] == "lx_new"
+
+
+def test_a_custom_luxor_row_is_not_allowed(store, config):
+    """Luxor has no compatible self-hosted implementation."""
+    svc = SandboxProviderService(store, config)
+    with pytest.raises(SandboxProviderError) as err:
+        svc.create({"name": "self", "kind": "luxor", "custom": True, "settings": {"api_key": "lx"}})
+    assert "no custom variant" in err.value.detail
+
+
+async def test_luxor_create_hands_the_agent_home_to_the_guest_user(monkeypatch):
+    """create() must chown /home/user before it writes anything into it.
+
+    The files API is rooted at /home/tenki, so the config write below goes
+    through the shell as root: its `sudo mkdir -p` creates the agent home
+    root-owned, and the runner clones the repo into /home/user/workspace/repo
+    before the runtime script's own chown -R runs (it starts only after the
+    daemon installs ankaloop). A root-owned home fails that clone with
+    "Permission denied"; chowning here makes it deterministic.
+    """
+    from ankacloud.sandbox import luxor
+
+    commands: list[str] = []
+
+    class Session:
+        id = "sbx-home"
+
+    class Client:
+        async def create(self, **kwargs):
+            return Session()
+
+        async def close(self):
+            pass
+
+    handle = None
+
+    class Handle:
+        template = None
+
+        def __init__(self, session, *, client, image=None):
+            self._session = session
+            self._client = client
+
+        async def run(self, cmd, **kwargs):
+            commands.append(cmd)
+            if "run" in cmd:
+                self._ran = True
+            return type("R", (), {"exit_code": 0, "stdout": "", "stderr": ""})()
+
+        async def files_write(self, *a, **k):
+            self._wrote = True
+
+        async def start_daemon(self, *a, **k):
+            self._daemon = True
+
+        async def kill(self):
+            pass
+
+    monkeypatch.setattr(luxor, "LuxorSandbox", Handle)
+    provider = luxor.LuxorSandboxProvider({"api_key": "lx_x"})
+    monkeypatch.setattr(provider, "_client", lambda: Client())
+
+    await provider.create(envs={}, timeout=600)
+
+    assert any("chown" in c and "/home/user" in c for c in commands), commands
+    assert commands[0].startswith("sudo mkdir -p /home/user")

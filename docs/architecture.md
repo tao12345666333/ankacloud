@@ -108,7 +108,7 @@ cannot pause still works (its idle sandboxes are killed and recreated), and one 
 network rules gets project secrets as environment variables instead. The catalogue lives in
 `ankacloud/sandbox/catalog.py` and drives both the runner and the Web UI form.
 
-Verified today: **E2B** (cloud and self-hosted), **Tenki**, **Runta**. A self-hosted E2B is
+Verified today: **E2B** (cloud and self-hosted), **Luxor**, **Runta**. A self-hosted E2B is
 declared as a custom provider and is presented as unverified, because that exact deployment has not
 been exercised here.
 
@@ -133,7 +133,7 @@ ankacloud/
   reconciler.py pause / extend / recreate / archive / orphan sweep
   store.py      SQLite: threads, events, providers, settings
   events.py     event bus + SSE fan-out
-  sandbox/      provider catalogue + E2B / Tenki / Runta, lifecycle settings
+  sandbox/      provider catalogue + E2B / Luxor / Runta, lifecycle settings
   memory/       memory API, profile push, dreamer
   home/         the resident home agent and its tools
   channels/     Telegram channel, completion notifications

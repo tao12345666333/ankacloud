@@ -42,8 +42,8 @@ Two consequences worth knowing:
 
 | Where | What |
 | --- | --- |
-| Settings → **Sandbox** | Sandbox provider rows (E2B, Tenki, Runta, or a self-hosted E2B): API key plus whatever that runtime needs (endpoint, template/image, default machine size), and which row is the default. |
-| Settings → **Sandbox** → *Sandbox lifecycle & size* | Sandbox lifetime, pause-after-idle, kill-paused-after, default vCPU / RAM (the size applies only to providers that can size a sandbox per thread — Tenki and Runta; an E2B sandbox takes its size from its template's build) |
+| Settings → **Sandbox** | Sandbox provider rows (E2B, Luxor, Runta, or a self-hosted E2B): API key plus whatever that runtime needs (endpoint, template/image, default machine size), and which row is the default. |
+| Settings → **Sandbox** → *Sandbox lifecycle & size* | Sandbox lifetime, pause-after-idle, kill-paused-after, default vCPU / RAM (the size applies only to providers that can size a sandbox per thread — Luxor and Runta; an E2B sandbox takes its size from its template's build) |
 | Settings → **Model providers** | Any OpenAI-compatible endpoint (OpenRouter, a gateway, a local vLLM) or a native Anthropic/Gemini provider: api type, base URL, key, models with context/output limits and reasoning effort, which one is the global default |
 | Settings → **Projects** | Per repository: repo URL, default branch, sandbox provider, template, model provider, machine size (sizing providers only), shared env/secrets, sidebar colour |
 | Settings → **Skills** / **MCP servers** | File-backed skills and remote MCP servers |
@@ -64,7 +64,7 @@ deployments prefer to inject them.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `E2B_API_KEY` | empty | E2B API key. Used as the environment-derived E2B provider when no sandbox provider row is the default. |
-| `TENKI_API_KEY` / `RUNTA_API_KEY` | empty | Same fallback for a Tenki / Runta provider row whose key field is left empty (unattended installs). |
+| `LUXOR_API_KEY` / `RUNTA_API_KEY` | empty | Same fallback for a Luxor / Runta provider row whose key field is left empty (unattended installs). `TENKI_API_KEY` (the provider's former name) is still read when `LUXOR_API_KEY` is unset. |
 | `OR_KEY` | empty | LLM key, used when no model provider row is the global default. |
 | `OR_URL` | empty | LLM base URL, e.g. `https://openrouter.ai/api/v1`. A bare host, an API root and a full `/chat/completions` URL all work. |
 | `OR_MODEL` | `gpt-5.5` | Model name, e.g. `openai/gpt-4o`, `anthropic/claude-sonnet-4`. |

@@ -107,7 +107,7 @@ class EnumerableProviders:
 
 
 class OrphanProvider:
-    kind = "tenki"
+    kind = "luxor"
 
     def __init__(self, orphans):
         self.orphans = orphans

@@ -114,6 +114,13 @@ def validate_size(bounds: dict[str, SizeBound], field: str, value) -> int | None
             f"{field} is {number}, but the sandbox provider accepts "
             f"{bound.minimum}–{bound.maximum} MB.{unit_hint}",
         )
+    if bound.step > 1 and number % bound.step:
+        raise ProjectError(
+            400,
+            f"{field} is {number}, but the sandbox provider allocates memory in "
+            f"{bound.step} MB steps; use a multiple of {bound.step} "
+            f"(the next valid value is {(number // bound.step + 1) * bound.step}).",
+        )
     return number
 
 

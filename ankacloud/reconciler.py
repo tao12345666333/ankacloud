@@ -5,7 +5,7 @@ Every tick, per thread with a sandbox:
 - idle, sandbox up:    pause once idle for ``IDLE_PAUSE_MINUTES`` (keeps the
                        session warm; resume is automatic on the next message);
                        a provider without the ``pause`` capability is killed
-                       instead (Tenki: a paused VM keeps its memory checkpoint)
+                       instead (Luxor: a paused VM keeps its memory checkpoint)
 - sandbox paused:      kill after ``PAUSED_KILL_HOURS`` — paused snapshots
                        still cost money, and the per-turn ``session_backup``
                        already persisted, so a later message recreates the

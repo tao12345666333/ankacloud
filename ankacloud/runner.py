@@ -212,7 +212,7 @@ class AgentRunner:
     async def _ensure_agent_url(self, sandbox, thread: dict, *, reused: bool = False) -> None:
         """Give the handle an ``agent_url`` for providers that assign one per exposure.
 
-        E2B derives it from the sandbox id; Tenki hands out a preview URL when
+        E2B derives it from the sandbox id; Luxor hands out a preview URL when
         a port is exposed. The URL is recorded on the thread, so a paused
         sandbox that resumes with its URL intact does not expose the port
         again — every exposure counts against the workspace's limit.

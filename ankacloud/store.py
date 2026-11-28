@@ -9,6 +9,15 @@ import uuid
 from collections.abc import Iterable
 from pathlib import Path
 
+#: What a sandbox provider row stored before Tenki Sandbox became Luxor AI.
+#: The kind and this endpoint are rewritten in place on open (see
+#: ``Store._migrate_luxor_kind``).
+_LEGACY_LUXOR_KIND = "tenki"
+_LEGACY_LUXOR_BASE_URL = "https://api.tenki.cloud"
+#: The catalogue's endpoint default (sandbox/catalog.py: LUXOR), duplicated
+#: here because the store does not import the provider catalogue.
+_LUXOR_BASE_URL = "https://api.luxor.ai"
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS projects (
     id            TEXT PRIMARY KEY,          -- "p-" + 12 hex
@@ -52,7 +61,7 @@ CREATE TABLE IF NOT EXISTS provider_models (
 CREATE TABLE IF NOT EXISTS sandbox_providers (
     id             TEXT PRIMARY KEY,         -- "sp-" + 12 hex
     name           TEXT NOT NULL UNIQUE,
-    kind           TEXT NOT NULL,            -- catalog kind: "e2b" | "tenki"
+    kind           TEXT NOT NULL,            -- catalog kind: "e2b" | "luxor" | "runta"
     settings_json  TEXT NOT NULL DEFAULT '{}', -- provider-specific settings (see sandbox/catalog.py)
     is_default     INTEGER NOT NULL DEFAULT 0, -- at most one row: the global default
     created_at     REAL NOT NULL
@@ -203,6 +212,48 @@ class Store:
             self._conn.execute("ALTER TABLE projects ADD COLUMN sandbox_provider_id TEXT")
         if "color" not in cols:
             self._conn.execute("ALTER TABLE projects ADD COLUMN color TEXT")
+        self._migrate_luxor_kind()
+
+    def _migrate_luxor_kind(self) -> None:
+        """Move sandbox provider rows from the Tenki rebrand to Luxor.
+
+        Tenki Sandbox is now Luxor AI: the catalogue kind is ``luxor``, and a
+        verified row's endpoint default moved from ``api.tenki.cloud`` to
+        ``api.luxor.ai``. Rows written before that rename would otherwise
+        resolve to a kind that no longer exists (a thread's sandbox could no
+        longer be rebuilt), so they are rewritten in place. Only the default
+        endpoint is touched; a stored non-empty value is kept exactly as it
+        is, since a deployment may pin an endpoint deliberately.
+        """
+        self._conn.execute(
+            "UPDATE sandbox_providers SET kind = 'luxor' WHERE kind = ?",
+            (_LEGACY_LUXOR_KIND,),
+        )
+        self._migrate_pinned_luxor_endpoint()
+
+    def _migrate_pinned_luxor_endpoint(self) -> None:
+        """Point verified Luxor rows at the current API host.
+
+        ``_clean_settings`` pins a verified kind's ``endpoint`` setting to the
+        catalogue default, so a row that still stores the old host would be
+        rewritten on its next save anyway; doing it here means the endpoint a
+        sandbox actually dials follows the rebrand without waiting for an
+        edit.
+        """
+        for row in self._conn.execute(
+            "SELECT id, settings_json FROM sandbox_providers WHERE kind = 'luxor'"
+        ).fetchall():
+            try:
+                settings = json.loads(row["settings_json"] or "{}")
+            except (TypeError, ValueError):
+                continue
+            if settings.get("base_url") != _LEGACY_LUXOR_BASE_URL:
+                continue
+            settings["base_url"] = _LUXOR_BASE_URL
+            self._conn.execute(
+                "UPDATE sandbox_providers SET settings_json = ? WHERE id = ?",
+                (json.dumps(settings), row["id"]),
+            )
 
     def _migrate_provider_models(self) -> None:
         """Move the provider's model settings into provider_models rows.
