@@ -245,6 +245,18 @@ class LuxorSandboxProvider:
             await client.close()
             raise
         handle = LuxorSandbox(session, client=client, image=image)
+        # The files API is rooted at /home/tenki, so writing the agent's config
+        # below goes through the shell as root, and the fallback's
+        # `sudo mkdir -p` creates the agent home root-owned. Hand it to the
+        # guest user right away: the runtime script also chowns it, but only
+        # after installing ankaloop, and the runner clones the repo into
+        # /home/user/workspace/repo before that finishes — a root-owned home
+        # then fails the clone with "Permission denied".
+        await handle.run(
+            f"sudo mkdir -p {shlex.quote(AGENT_HOME)} && "
+            f"sudo chown -R {GUEST_USER}:{GUEST_USER} {shlex.quote(AGENT_HOME)}",
+            timeout=30,
+        )
         if config_toml is not None:
             # The runtime script starts `anka serve` right away; give it a
             # config before that so it never runs on ankaloop's built-in

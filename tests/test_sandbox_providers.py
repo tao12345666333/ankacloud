@@ -696,3 +696,61 @@ def test_a_custom_luxor_row_is_not_allowed(store, config):
     with pytest.raises(SandboxProviderError) as err:
         svc.create({"name": "self", "kind": "luxor", "custom": True, "settings": {"api_key": "lx"}})
     assert "no custom variant" in err.value.detail
+
+
+async def test_luxor_create_hands_the_agent_home_to_the_guest_user(monkeypatch):
+    """create() must chown /home/user before it writes anything into it.
+
+    The files API is rooted at /home/tenki, so the config write below goes
+    through the shell as root: its `sudo mkdir -p` creates the agent home
+    root-owned, and the runner clones the repo into /home/user/workspace/repo
+    before the runtime script's own chown -R runs (it starts only after the
+    daemon installs ankaloop). A root-owned home fails that clone with
+    "Permission denied"; chowning here makes it deterministic.
+    """
+    from ankacloud.sandbox import luxor
+
+    commands: list[str] = []
+
+    class Session:
+        id = "sbx-home"
+
+    class Client:
+        async def create(self, **kwargs):
+            return Session()
+
+        async def close(self):
+            pass
+
+    handle = None
+
+    class Handle:
+        template = None
+
+        def __init__(self, session, *, client, image=None):
+            self._session = session
+            self._client = client
+
+        async def run(self, cmd, **kwargs):
+            commands.append(cmd)
+            if "run" in cmd:
+                self._ran = True
+            return type("R", (), {"exit_code": 0, "stdout": "", "stderr": ""})()
+
+        async def files_write(self, *a, **k):
+            self._wrote = True
+
+        async def start_daemon(self, *a, **k):
+            self._daemon = True
+
+        async def kill(self):
+            pass
+
+    monkeypatch.setattr(luxor, "LuxorSandbox", Handle)
+    provider = luxor.LuxorSandboxProvider({"api_key": "lx_x"})
+    monkeypatch.setattr(provider, "_client", lambda: Client())
+
+    await provider.create(envs={}, timeout=600)
+
+    assert any("chown" in c and "/home/user" in c for c in commands), commands
+    assert commands[0].startswith("sudo mkdir -p /home/user")
