@@ -66,6 +66,15 @@ previous commit and restarts; if that still fails, look at the logs:
 journalctl -u ankacloud -n 100 --no-pager
 ```
 
+## Automated deploys
+
+Publishing a release deploys it to this host automatically: `.github/workflows/deploy.yml` runs the
+test suite on a GitHub-hosted runner and then calls `update.sh <tag>` on the self-hosted runner
+(`runs-on: [self-hosted, deploy]`), attached to the `production` environment so each deploy shows
+up under the repository's Deployments. The runner user's only sudo allowance is that one
+`update.sh` call, and the repository is public, so no deploy credentials are needed. Merely
+pushing a tag runs tests (ci.yml) but deploys nothing; prereleases are not deployed.
+
 ## Public exposure (optional)
 
 The default listen address is `127.0.0.1:8000`, reachable only from the machine itself. Pick one of

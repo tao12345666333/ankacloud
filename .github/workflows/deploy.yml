@@ -1,0 +1,73 @@
+# Deploy pipeline for the bare-metal systemd deployment on the ankacloud host.
+#
+# Deploys are explicit: publishing a release deploys it to the host.
+#   git tag vX.Y.Z && git push origin vX.Y.Z
+#   gh release create vX.Y.Z ...   # <- this triggers the deploy
+#
+# Publishing a release is the single automatic trigger, matching docker.yml:
+# a release publishes the container image and deploys the same commit to the
+# host in one step. Merely pushing a tag runs ci.yml (tests) but deploys
+# nothing, so tags can exist before a release is ready. Prereleases are not
+# deployed.
+#
+# test job: runs the unit tests on a GitHub-hosted runner (isolated).
+# deploy job: runs on the self-hosted runner (label: deploy) on the same
+#   machine as the service; it delegates to deploy/update.sh, which syncs
+#   /opt/ankacloud to the release's tag, restarts the service, health-checks
+#   /api/health and rolls back to the previous commit on failure. The job is
+#   attached to the "production" GitHub environment so each deploy shows up
+#   under the repository's Deployments; the environment holds no secrets and
+#   no URLs (the host is reached over a private tunnel).
+#
+# Security notes:
+# - No pull_request and no branch-push triggers: only a release published by
+#   a maintainer reaches the host.
+# - The runner user has exactly one sudo allowance:
+#     sudo /opt/ankacloud/deploy/update.sh   (NOPASSWD, see /etc/sudoers.d)
+# - The repository is public, so the runner-side fetch needs no credentials.
+#
+# update.sh compatibility: the script does `git fetch origin <ref>` +
+# `git reset --hard origin/<ref>`; origin is the GitHub remote, so a tag
+# name works as the ref argument and origin/<tag> resolves the tagged
+# commit.
+
+name: deploy
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  # One deploy at a time; queue instead of cancel (a cancelled mid-deploy
+  # update.sh would leave the service restarted but unverified).
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      # pinned to the v7.0.1 commit SHA (supply-chain hygiene, same as ci.yml)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen
+      # config.py imports with empty credentials (same contract as ci.yml)
+      - run: uv run pytest -q
+        env:
+          E2B_API_KEY: ""
+          OR_KEY: ""
+          OR_MODEL: ""
+
+  deploy:
+    needs: test
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: [self-hosted, deploy]
+    environment: production
+    steps:
+      - name: deploy via update.sh (sync + restart + health-check + rollback)
+        run: sudo /opt/ankacloud/deploy/update.sh "$GITHUB_REF_NAME"
