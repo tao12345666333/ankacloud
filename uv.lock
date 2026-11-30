@@ -211,6 +211,7 @@ dependencies = [
     { name = "croniter" },
     { name = "e2b" },
     { name = "fastapi" },
+    { name = "gmi-sandbox-sdk" },
     { name = "httpx" },
     { name = "luxor-ai" },
     { name = "python-dotenv" },
@@ -231,6 +232,7 @@ requires-dist = [
     { name = "croniter", specifier = ">=1.3.0" },
     { name = "e2b", specifier = ">=1.0" },
     { name = "fastapi", specifier = ">=0.110" },
+    { name = "gmi-sandbox-sdk", specifier = ">=1.3" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "luxor-ai", specifier = ">=1.5.3" },
     { name = "python-dotenv", specifier = ">=1.0" },
@@ -929,6 +931,18 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/89/76/c615883b7b521ead2944bb3480398cbb07e12b7b4e4d073d3752eb721558/frozenlist-1.8.0-cp314-cp314t-win_amd64.whl", hash = "sha256:06be8f67f39c8b1dc671f5d83aaefd3358ae5cdcf8314552c57e7ed3e6475bdd", size = 49451, upload-time = "2025-10-06T05:37:53.425Z" },
     { url = "https://files.pythonhosted.org/packages/e0/a3/5982da14e113d07b325230f95060e2169f5311b1017ea8af2a29b374c289/frozenlist-1.8.0-cp314-cp314t-win_arm64.whl", hash = "sha256:102e6314ca4da683dca92e3b1355490fed5f313b768500084fbe6371fddfdb79", size = 42507, upload-time = "2025-10-06T05:37:54.513Z" },
     { url = "https://files.pythonhosted.org/packages/9a/9a/e35b4a917281c0b8419d4207f4334c8e8c5dbf4f3f5f9ada73958d937dcc/frozenlist-1.8.0-py3-none-any.whl", hash = "sha256:0c18a16eab41e82c295618a77502e17b195883241c563b00f0aa5106fc4eaa0d", size = 13409, upload-time = "2025-10-06T05:38:16.721Z" },
+]
+
+[[package]]
+name = "gmi-sandbox-sdk"
+version = "1.3.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "httpx" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/c8/6c/075db292bd08a4e86765f854df131da8dd366c3bc591c8d1b75926bd60b5/gmi_sandbox_sdk-1.3.0.tar.gz", hash = "sha256:02148dd65a01741a7d7c0c7f7e21db5d6379224940a1a75e2293d3f30d031aff", size = 47531, upload-time = "2026-11-26T07:32:38.853Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0e/57/845bd1af8593406caf7409c3403c00e62a6ba655ab8701953a4c37a73d2b/gmi_sandbox_sdk-1.3.0-py3-none-any.whl", hash = "sha256:8c1bbcccc3b3881af6415a3bca19dd8b298e14f4f1cf752d5ae4fbda85dd1ad2", size = 43063, upload-time = "2026-11-26T07:32:37.985Z" },
 ]
 
 [[package]]

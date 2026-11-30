@@ -108,9 +108,16 @@ cannot pause still works (its idle sandboxes are killed and recreated), and one 
 network rules gets project secrets as environment variables instead. The catalogue lives in
 `ankacloud/sandbox/catalog.py` and drives both the runner and the Web UI form.
 
-Verified today: **E2B** (cloud and self-hosted), **Luxor**, **Runta**. A self-hosted E2B is
-declared as a custom provider and is presented as unverified, because that exact deployment has not
-been exercised here.
+Verified today: **E2B** (cloud and self-hosted), **Luxor**, **Runta**, **GMI Cloud**. A
+self-hosted E2B is declared as a custom provider and is presented as unverified, because that exact
+deployment has not been exercised here.
+
+GMI differs from the others in one way worth knowing before wiring it: a sandbox is launched from a
+**template** (there is no base-image start) and the machine size is fixed by that template's
+product — a launch-time product override is rejected, so the provider declares no `sizing`
+capability and a project's vCPU/RAM do not apply. Commands run as root with the data plane's own
+`HOME` (`/workspace`); the adapter pins `HOME=/home/user` and creates that directory at create time,
+because the agent layout (`.config/ankaloop`, the repo checkout, the git identity) assumes it.
 
 ## GitHub
 
@@ -133,7 +140,7 @@ ankacloud/
   reconciler.py pause / extend / recreate / archive / orphan sweep
   store.py      SQLite: threads, events, providers, settings
   events.py     event bus + SSE fan-out
-  sandbox/      provider catalogue + E2B / Luxor / Runta, lifecycle settings
+  sandbox/      provider catalogue + E2B / Luxor / Runta / GMI, lifecycle settings
   memory/       memory API, profile push, dreamer
   home/         the resident home agent and its tools
   channels/     Telegram channel, completion notifications

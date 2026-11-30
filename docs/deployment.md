@@ -9,7 +9,7 @@ Requirements:
 - **Reachability** — the Web UI from wherever you browse, and (if you use shared memory or
   Telegram) the memory API from the sandbox cloud.
 - **A persistent volume** for the SQLite file and the memory/config directory.
-- **A sandbox provider** — E2B by default, or Luxor / Runta / a self-hosted E2B.
+- **A sandbox provider** — E2B by default, or Luxor / Runta / GMI Cloud / a self-hosted E2B.
 - **An LLM endpoint** — OpenRouter, a gateway, or any OpenAI-compatible server.
 
 Both are added in the Web UI **Settings** after the first start, so a container needs no secret at
