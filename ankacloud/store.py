@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS provider_models (
 CREATE TABLE IF NOT EXISTS sandbox_providers (
     id             TEXT PRIMARY KEY,         -- "sp-" + 12 hex
     name           TEXT NOT NULL UNIQUE,
-    kind           TEXT NOT NULL,            -- catalog kind: "e2b" | "luxor" | "runta"
+    kind           TEXT NOT NULL,            -- catalog kind: "e2b" | "luxor" | "runta" | "gmi"
     settings_json  TEXT NOT NULL DEFAULT '{}', -- provider-specific settings (see sandbox/catalog.py)
     is_default     INTEGER NOT NULL DEFAULT 0, -- at most one row: the global default
     created_at     REAL NOT NULL

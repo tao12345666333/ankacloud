@@ -11,8 +11,8 @@ its provider form from it and the runner reads the same settings.
 Capabilities are provider-wide. A few are narrower on purpose and noted where
 they matter:
 
-- ``shell_sudo``: commands may run as root (E2B has root by default; Luxor
-  hands out an unprivileged user with passwordless sudo).
+- ``shell_sudo``: commands may run as root (E2B and GMI have root by default;
+  Luxor hands out an unprivileged user with passwordless sudo).
 - ``fs_home``: the files API can write the provider's home directory. Luxor's
   files API is rooted at ``/home/tenki``, so a runtime whose home is
   ``/home/user`` writes its files through a shell instead.
@@ -102,7 +102,7 @@ class ProviderKind:
 
     A custom provider is a user-declared variant of a verified kind. Only
     kinds with ``customizable`` set have one — E2B's API is the de facto
-    standard, so a self-hosted E2B exists; Luxor and Runta have no
+    standard, so a self-hosted E2B exists; Luxor, Runta and GMI have no
     compatible implementation. A custom provider may work exactly as the
     kind it is based on, but it has not been tested here, so the UI says so
     and exposes every setting, including the endpoint (``endpoint``
@@ -230,8 +230,41 @@ RUNTA = ProviderKind(
     ),
 )
 
+GMI = ProviderKind(
+    kind="gmi",
+    label="GMI Cloud Sandbox",
+    # Pause is declared: a paused GMI sandbox keeps its disk and its processes
+    # and does not consume runtime (verified: a detached loop kept writing
+    # after pause/resume, and /proc/uptime showed no reboot). No ``sizing``:
+    # the machine size is fixed by the template's product, and a launch-time
+    # product override is rejected in the data center this was verified
+    # against ("the specification is fixed by the source artifact").
+    capabilities=frozenset({"pause", "files", "ports", "shell_sudo", "exec_env",
+                            "resize", "templates"}),
+    default_template="",
+    settings=(
+        Setting("api_key", "API key", secret=True,
+                help="GMI Cloud API key. Empty falls back to GMI_SANDBOX_API_KEY."),
+        Setting("base_url", "API endpoint", default="https://console.gmicloud.ai/api/v2",
+                endpoint=True),
+        Setting("template", "Template",
+                help="Required: the GMI template to launch (its id or name). It fixes the image, "
+                     "the data center placement and the machine size, so there is no base-image "
+                     "start. An image with ankaloop installed (the `ankaloop` template) starts in "
+                     "seconds; any other image gets ankaloop installed at create time."),
+        Setting("idc_name", "Data center",
+                help="Data center the template lives in, e.g. us-central-iowa16. Empty uses the "
+                     "organization's default data center."),
+        Setting("default", "Default provider", kind="bool", default="0", row_field="is_default",
+                help="Used for every sandbox whose project does not pick a provider."),
+    ),
+    # There is no base-image launch: without a template there is nothing to
+    # start, so the form asks for it next to the key.
+    required=("api_key", "template"),
+)
+
 #: The verified kinds a provider row can be based on.
-VERIFIED: dict[str, ProviderKind] = {k.kind: k for k in (E2B, LUXOR, RUNTA)}
+VERIFIED: dict[str, ProviderKind] = {k.kind: k for k in (E2B, LUXOR, RUNTA, GMI)}
 
 #: Prefix for user-declared kinds: ``custom:<base-kind>``. A row of such a kind
 #: runs the base kind's implementation but is never presented as verified.

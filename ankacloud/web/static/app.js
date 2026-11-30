@@ -2177,11 +2177,14 @@ function openSandboxProviderEditor(pane, v, spec, catalogKinds) {
     }
     const help = s.help ? h("div", { class: "help", text: s.help }) : null;
     // The template is a picker (the account's templates, each with the
-    // machine size it was built with) that still accepts a typed name.
-    if (s.key === "template" && activeSpec && activeSpec.kind === "e2b") {
+    // machine size it was built with) that still accepts a typed name. GMI
+    // has no base-image launch, so there the picker is the only way in.
+    if (s.key === "template" && activeSpec && ["e2b", "gmi"].includes(activeSpec.kind)) {
       const datalist = h("datalist", { id: "sandbox-template-options" });
       fields.template.setAttribute("list", "sandbox-template-options");
-      fields.template.placeholder = "E2B base image (2 vCPU / 512 MB)";
+      fields.template.placeholder = activeSpec.kind === "gmi"
+        ? "GMI template id or name (required)"
+        : "E2B base image (2 vCPU / 512 MB)";
       templateList = datalist;
       templateHelp = h("div", { class: "help", text: "Loading templates…" });
       return h("div", { class: "field" }, h("label", { text: s.label }),
@@ -2209,7 +2212,9 @@ function openSandboxProviderEditor(pane, v, spec, catalogKinds) {
       : `Machine size: ${size.cpu} vCPU / ${size.memory_mb} MB — fixed when the template was built.`;
     if (sizeField) sizeField.value = size ? `${size.cpu} vCPU / ${size.memory_mb} MB` : "from the template";
   };
-  const sizeField = activeSpec && activeSpec.kind === "e2b"
+  // A sandbox's size is fixed by its template on E2B and on GMI: show it
+  // read-only rather than pretending a project can change it.
+  const sizeField = activeSpec && ["e2b", "gmi"].includes(activeSpec.kind)
     ? h("input", { class: "input", disabled: true, value: "from the template" }) : null;
 
   const loadTemplates = async () => {
@@ -2265,8 +2270,8 @@ function openSandboxProviderEditor(pane, v, spec, catalogKinds) {
     fields.template.addEventListener("change", refreshTemplateSize);
   }
   if (sizeField) body.appendChild(field("Machine size", sizeField,
-    h("div", { class: "help", text: "E2B fixes a sandbox's vCPU and RAM when its template is built; "
-      + "it cannot be chosen per sandbox. Build another template for another size." })));
+    h("div", { class: "help", text: `${activeSpec.label} fixes a sandbox's vCPU and RAM when its `
+      + "template is built; it cannot be chosen per sandbox. Build another template for another size." })));
   if (templateList) loadTemplates();
 
   const defaultSetting = allSettings.find((s) => s.row_field);
@@ -2429,8 +2434,9 @@ async function openProjectEditor(pane, p) {
   const field = (label, ...nodes) => h("div", { class: "field" }, h("label", { text: label }), ...nodes);
 
   // Machine size is a create-time choice only where the provider has the
-  // ``sizing`` capability (Luxor, Runta). E2B fixes it when the template is
-  // built, so there it is shown read-only instead of being editable.
+  // ``sizing`` capability (Luxor, Runta). E2B and GMI fix it when the
+  // template is built, so there it is shown read-only instead of being
+  // editable.
   const runtimeSpec = (kind) => (state.sandboxCatalog || []).find((k) => k.kind === kind);
   const sizedRuntime = (id) => {
     const chosen = id ? sandboxProviders.find((v) => v.id === id) : sbDefault;

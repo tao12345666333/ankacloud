@@ -71,12 +71,14 @@ def test_resolve_project_then_default_then_env(store, config):
 
 def test_catalog_is_the_single_source_for_capabilities():
     kinds = {k.kind for k in VERIFIED.values()}
-    assert kinds == {"e2b", "luxor", "runta"}
+    assert kinds == {"e2b", "luxor", "runta", "gmi"}
     assert kind_spec("e2b").capabilities
-    # Every verified kind asks only for its API key up front.
+    # Every verified kind asks only for its API key up front — except GMI,
+    # which has no base-image launch and therefore needs a template too.
     for spec in VERIFIED.values():
         assert spec.verified is True
-        assert spec.required == ("api_key",)
+        expected = ("api_key", "template") if spec.kind == "gmi" else ("api_key",)
+        assert spec.required == expected
 
 
 def test_custom_provider_is_unverified_and_runs_its_base_kind(store, config):
@@ -110,9 +112,9 @@ def test_custom_provider_needs_a_known_base_kind(store, config):
     assert "based on" in str(exc.value)
 
 
-@pytest.mark.parametrize("kind", ["luxor", "runta"])
+@pytest.mark.parametrize("kind", ["luxor", "runta", "gmi"])
 def test_only_e2b_has_a_custom_variant(store, config, kind):
-    """Luxor and Runta have no compatible implementation to point at."""
+    """Luxor, Runta and GMI have no compatible implementation to point at."""
     svc = SandboxProviderService(store, config)
     assert kind_spec(kind).customizable is False
     with pytest.raises(Exception) as exc:
@@ -215,12 +217,13 @@ def test_web_routes_serve_the_catalog_and_a_custom_provider(tmp_path, monkeypatc
     client = TestClient(app)
 
     kinds = client.get("/api/sandbox-providers/catalog").json()["kinds"]
-    assert {k["kind"] for k in kinds} == {"e2b", "luxor", "runta"}
+    assert {k["kind"] for k in kinds} == {"e2b", "luxor", "runta", "gmi"}
     assert all(k["verified"] for k in kinds)
-    assert all(k["required"] == ["api_key"] for k in kinds)
+    assert all(k["required"] == ["api_key"] for k in kinds if k["kind"] != "gmi")
+    assert next(k for k in kinds if k["kind"] == "gmi")["required"] == ["api_key", "template"]
 
     assert {k["kind"]: k["customizable"] for k in kinds} == {
-        "e2b": True, "luxor": False, "runta": False}
+        "e2b": True, "luxor": False, "runta": False, "gmi": False}
 
     created = client.post("/api/sandbox-providers", json={
         "name": "mine", "kind": "e2b", "custom": True,
@@ -765,3 +768,406 @@ async def test_luxor_create_hands_the_agent_home_to_the_guest_user(monkeypatch):
 
     assert any("chown" in c and "/home/user" in c for c in commands), commands
     assert commands[0].startswith("sudo mkdir -p /home/user")
+
+
+# -- GMI -------------------------------------------------------------------
+
+class _FakeGmiExecution:
+    """One data-plane execution, already finished when it is handed back."""
+
+    def __init__(self, exit_code=0, stdout="", stderr="", status="succeeded"):
+        self.execution_id = "ex-1"
+        self.exit_code = exit_code
+        self.stdout = stdout
+        self.stderr = stderr
+        self.status = status
+        self.cancelled = False
+        self.refreshes = 0
+
+    async def refresh(self):
+        self.refreshes += 1
+        return self
+
+    async def cancel(self):
+        self.cancelled = True
+
+
+class _FakeGmiCommands:
+    """``sandbox.commands``: records each call and returns a finished execution."""
+
+    def __init__(self, sandbox):
+        self._sandbox = sandbox
+
+    async def run(self, cmd, **kwargs):
+        if self._sandbox.fail_commands:
+            raise RuntimeError("data plane not ready")
+        self._sandbox.ran.append({"cmd": cmd, **kwargs})
+        return self._sandbox.execution
+
+
+class _FakeGmiFiles:
+    """``sandbox.files``: the data-plane file API, recording what was written."""
+
+    def __init__(self, sandbox):
+        self._sandbox = sandbox
+
+    async def write(self, path, data):
+        self._sandbox.written[path] = data
+
+    async def read(self, path):
+        return self._sandbox.written[path]
+
+
+class _FakeGmiSandbox:
+    """A GMI sandbox: an id, a state, and the data-plane calls the handle makes."""
+
+    def __init__(self, sandbox_id="gmi-1", state="running", *, key="iabc", domain="gmi.test"):
+        self.sandbox_id = sandbox_id
+        self.state = state
+        self.data = {"sandbox_id": sandbox_id, "state": state, "sandbox_key": key,
+                     "domain": domain, "created_at": "2026-01-01T00:00:00Z"}
+        self.ran: list[dict] = []
+        self.written: dict[str, bytes] = {}
+        self.deleted = False
+        self.paused = False
+        self.resumed = 0
+        self.timeouts: list[int] = []
+        self.fail_commands = False
+        self.execution = _FakeGmiExecution()
+        self.commands = _FakeGmiCommands(self)
+        self.files = _FakeGmiFiles(self)
+
+    async def wait_until_running(self, timeout=300):
+        self.state = "running"
+        return self
+
+    async def connect(self, *, timeout=None):
+        return self
+
+    def pause(self):
+        self.paused = True
+        self.state = "paused"
+        return self
+
+    def resume(self, *, timeout=None):
+        self.resumed += 1
+        self.state = "running"
+        return self
+
+    async def set_timeout(self, timeout):
+        self.timeouts.append(timeout)
+        return self
+
+    async def delete(self):
+        self.deleted = True
+
+
+class _FakeGmiClient:
+    """Stands in for ``AsyncSandboxClient``: one account, N sandboxes."""
+
+    def __init__(self, sandboxes=None, *, total=None):
+        self.sandboxes_data = list(sandboxes or [])
+        self.total = len(self.sandboxes_data) if total is None else total
+        self.created: list[dict] = []
+        self.closed = False
+        self.connected: list[str] = []
+        self.collection = _FakeGmiSandboxCollection(self)
+        self.sandboxes = self.collection
+        self.templates = _FakeGmiTemplateCollection(self)
+
+    async def aclose(self):
+        self.closed = True
+
+
+class _FakeGmiSandboxCollection:
+    def __init__(self, client):
+        self._client = client
+
+    async def get(self, sandbox_id):
+        for sandbox in self._client.sandboxes_data:
+            if sandbox.sandbox_id == sandbox_id:
+                return sandbox
+        from sandbox_sdk import NotFoundError
+
+        raise NotFoundError(404, f"Sandbox not found: {sandbox_id}")
+
+    async def create(self, **kwargs):
+        self._client.created.append(kwargs)
+        sandbox = _FakeGmiSandbox("gmi-new")
+        self._client.sandboxes_data.append(sandbox)
+        return sandbox
+
+    async def connect(self, sandbox_id, *, timeout=None):
+        self._client.connected.append(sandbox_id)
+        return await self.get(sandbox_id)
+
+    async def list(self, *, page=1, page_size=20, state=None, metadata=None):
+        total = self._client.total
+        start = (page - 1) * page_size
+        return SimpleNamespace(items=self._client.sandboxes_data[start:start + page_size],
+                               total=total, page=page, page_size=page_size)
+
+
+class _FakeGmiTemplate:
+    def __init__(self, data):
+        self.data = data
+
+
+class _FakeGmiTemplateCollection:
+    def __init__(self, client):
+        self._client = client
+
+    async def list(self, *, page=1, page_size=20, idc_name=None):
+        items = [_FakeGmiTemplate({
+            "id": "tpl-1", "name": "ankaloop", "idc_name": "us-central-iowa16",
+            "latest_build_status": "ready",
+            "resources": {"cpu_count": 1, "memory_mb": 2048},
+        })]
+        return SimpleNamespace(items=items, total=len(items), page=page, page_size=page_size)
+
+
+def _gmi_provider(monkeypatch, client, settings=None):
+    from ankacloud.sandbox import gmi
+
+    provider = gmi.GmiSandboxProvider(
+        {"api_key": "gmi_x", "template": "ankaloop", **(settings or {})})
+    monkeypatch.setattr(provider, "_client", lambda: client)
+    return provider
+
+
+async def test_gmi_commands_run_in_the_agent_home(monkeypatch):
+    """The data plane's own HOME is /workspace; the agent layout wants /home/user."""
+    from ankacloud.sandbox import gmi
+
+    sandbox = _FakeGmiSandbox()
+    handle = gmi.GmiSandbox(sandbox, client=_FakeGmiClient())
+    await handle.run("git clone x")
+
+    call = sandbox.ran[0]
+    assert call["cmd"] == "git clone x"
+    assert call["cwd"] == "/home/user"
+    assert call["envs"]["HOME"] == "/home/user"
+    # The image exports XDG_CONFIG_HOME=/workspace/.config, where ankaloop
+    # would then look for a config.toml that is not the thread's.
+    assert call["envs"]["XDG_CONFIG_HOME"] == "/home/user/.config"
+    # wait=True hands back a still-running execution after ~25 s, so the
+    # command is polled instead.
+    assert call["wait"] is False
+    assert call["execution_timeout_seconds"] == 60
+
+
+async def test_gmi_polls_a_long_command_instead_of_using_the_wait_window(monkeypatch):
+    from ankacloud.sandbox import gmi
+
+    sandbox = _FakeGmiSandbox()
+    handle = gmi.GmiSandbox(sandbox, client=_FakeGmiClient())
+    result = await handle.run("sleep 40", timeout=120)
+
+    assert result.ok
+    assert sandbox.ran[0]["execution_timeout_seconds"] == 120
+    # the command is started without a wait window and polled afterwards
+    assert sandbox.ran[0]["wait"] is False
+
+
+async def test_gmi_reports_a_timed_out_command_as_a_failure(monkeypatch):
+    """``timed_out`` is terminal and carries no exit code; 124 must be an error."""
+    from ankacloud.sandbox import gmi
+
+    sandbox = _FakeGmiSandbox()
+    sandbox.execution = _FakeGmiExecution(exit_code=None, status="timed_out")
+    handle = gmi.GmiSandbox(sandbox, client=_FakeGmiClient())
+
+    result = await handle.run("sleep 99999", timeout=60)
+    assert result.exit_code == 124
+    assert result.ok is False
+
+
+async def test_gmi_caps_a_command_timeout_at_the_data_plane_maximum(monkeypatch):
+    from ankacloud.sandbox import gmi
+
+    sandbox = _FakeGmiSandbox()
+    handle = gmi.GmiSandbox(sandbox, client=_FakeGmiClient())
+    await handle.run("sleep 9999", timeout=10_000)
+
+    assert sandbox.ran[0]["execution_timeout_seconds"] == gmi.MAX_EXEC_SECONDS
+
+
+async def test_gmi_port_url_is_derived_from_the_sandbox_id(monkeypatch):
+    from ankacloud.sandbox import gmi
+
+    sandbox = _FakeGmiSandbox(key="iabc123", domain="us-central-iowa16.gmicloud.ai")
+    handle = gmi.GmiSandbox(sandbox, client=_FakeGmiClient())
+
+    assert handle.agent_url == "https://8080-iabc123.us-central-iowa16.gmicloud.ai"
+    assert handle.url_for(3000) == "https://3000-iabc123.us-central-iowa16.gmicloud.ai"
+    assert await handle.expose(3000) == handle.url_for(3000)
+    # no token: this adapter never creates a sandbox with secure=true
+    assert handle.traffic_headers == {}
+
+
+async def test_gmi_create_requires_a_template(monkeypatch):
+    """GMI has no base-image launch: a project image alone cannot start one."""
+    from ankacloud.sandbox import gmi
+
+    provider = gmi.GmiSandboxProvider({"api_key": "gmi_x"})
+    with pytest.raises(ValueError) as err:
+        await provider.create(envs={}, timeout=600)
+    assert "template" in str(err.value)
+
+
+async def test_gmi_create_connects_before_it_starts_the_agent(monkeypatch):
+    """Commands need the data-plane tokens, which only create/connect return."""
+    from ankacloud.sandbox import gmi
+
+    client = _FakeGmiClient()
+    provider = _gmi_provider(monkeypatch, client, {"idc_name": "us-central-iowa16"})
+
+    handle = await provider.create(envs={"ANKA_API_KEY": "k"}, timeout=600,
+                                   config_toml="[server]\nport = 8080\n")
+
+    created = client.created[0]
+    assert created["template_id"] == "ankaloop"
+    assert created["idc_name"] == "us-central-iowa16"
+    assert created["timeout"] == 600
+    assert client.connected == ["gmi-new"]
+    sandbox = client.sandboxes_data[0]
+    # the agent home exists before the config lands in it
+    assert sandbox.ran[0]["cmd"] == "mkdir -p /home/user"
+    assert f"{gmi.AGENT_HOME}/.config/ankaloop/config.toml" in sandbox.written
+    # the runtime script is detached so it survives the exec stream
+    assert "setsid nohup" in sandbox.ran[-1]["cmd"]
+    assert sandbox.ran[-1]["envs"]["ANKA_API_KEY"] == "k"
+    assert handle.template == "ankaloop"
+
+
+async def test_gmi_connect_resumes_a_paused_sandbox(monkeypatch):
+    """A paused sandbox rejects connect with 409; resume first, then connect."""
+    from ankacloud.sandbox import gmi
+
+    sandbox = _FakeGmiSandbox(state="paused")
+    client = _FakeGmiClient([sandbox])
+    provider = _gmi_provider(monkeypatch, client)
+
+    handle = await provider.connect("gmi-1", timeout=60)
+
+    assert sandbox.resumed == 1
+    assert client.connected == ["gmi-1"]
+    assert handle.agent_url.startswith("https://8080-")
+
+
+async def test_gmi_connect_refuses_a_failed_sandbox(monkeypatch):
+    from ankacloud.sandbox import gmi
+
+    sandbox = _FakeGmiSandbox(state="failed")
+    provider = _gmi_provider(monkeypatch, _FakeGmiClient([sandbox]))
+
+    with pytest.raises(RuntimeError) as err:
+        await provider.connect("gmi-1", timeout=5)
+    assert "failed" in str(err.value)
+
+
+async def test_gmi_set_timeout_and_kill_do_not_need_a_connect(monkeypatch):
+    from ankacloud.sandbox import gmi
+
+    sandbox = _FakeGmiSandbox(state="paused")
+    client = _FakeGmiClient([sandbox])
+    provider = _gmi_provider(monkeypatch, client)
+
+    await provider.set_timeout("gmi-1", timeout=900)
+    assert sandbox.timeouts == [900]
+
+    assert await provider.kill_id("gmi-1") is True
+    assert sandbox.deleted is True
+    # an already-deleted sandbox counts as done, not as an error
+    assert await provider.kill_id("gmi-gone") is True
+
+
+async def test_gmi_orphan_sweep_skips_referenced_and_young_sandboxes(monkeypatch):
+    """A create that has not recorded its id yet must survive the sweep."""
+    from ankacloud.sandbox import gmi
+
+    referenced = _FakeGmiSandbox("gmi-live")
+    orphan = _FakeGmiSandbox("gmi-orphan")
+    young = _FakeGmiSandbox("gmi-young")
+    young.data["created_at"] = "2099-01-01T00:00:00Z"
+    provider = _gmi_provider(monkeypatch, _FakeGmiClient([referenced, orphan, young]))
+
+    found = await provider.list_unreferenced({"gmi-live"}, min_age=60)
+    assert found == ["gmi-orphan"]
+
+
+async def test_gmi_ping_counts_the_accounts_sandboxes(monkeypatch):
+    from ankacloud.sandbox import gmi
+
+    provider = _gmi_provider(monkeypatch, _FakeGmiClient(total=3))
+    assert await provider.ping() == "3 sandbox(es) in the account"
+
+
+async def test_gmi_template_listing_carries_the_size_the_build_fixed(monkeypatch):
+    from ankacloud.sandbox import gmi
+
+    provider = _gmi_provider(monkeypatch, _FakeGmiClient())
+
+    templates = await provider.templates()
+    assert templates == [{"id": "tpl-1", "name": "ankaloop", "names": [],
+                          "cpu": 1, "memory_mb": 2048, "build_status": "ready"}]
+    assert await provider.template_size("ankaloop") == {"cpu": 1, "memory_mb": 2048}
+    assert await provider.template_size("nope") is None
+
+
+def test_gmi_declares_only_the_capabilities_it_was_verified_with():
+    """Pause keeps the disk and the processes; the size is the template's."""
+    spec = kind_spec("gmi")
+    assert spec.verified is True
+    assert {"pause", "files", "ports", "templates", "resize"} <= spec.capabilities
+    # A launch-time product override is rejected in the verified IDC, so the
+    # machine size cannot come from a project.
+    assert "sizing" not in spec.capabilities
+    assert "network_rules" not in spec.capabilities
+    assert spec.required == ("api_key", "template")
+
+
+async def test_gmi_retries_a_command_with_fresh_tokens_after_an_auth_failure(monkeypatch):
+    """Extending a lifetime re-signs the data-plane token: reconnect, then retry."""
+    from ankacloud.sandbox import gmi
+
+    sandbox = _FakeGmiSandbox()
+    sandbox.fail_commands = True
+    client = _FakeGmiClient([sandbox])
+    handle = gmi.GmiSandbox(sandbox, client=client)
+
+    calls = {"n": 0}
+
+    async def run(cmd, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            from sandbox_sdk import AuthenticationError
+
+            raise AuthenticationError(401, "X-Access-Token is stale")
+        return sandbox.execution
+
+    sandbox.commands.run = run
+    result = await handle.run("echo hi")
+
+    assert result.ok
+    assert calls["n"] == 2
+    assert client.connected == [sandbox.sandbox_id]
+
+
+async def test_gmi_deletes_a_sandbox_it_could_not_finish_starting(monkeypatch):
+    """A create that fails after the sandbox exists must not bill forever."""
+    from ankacloud.sandbox import gmi
+
+    client = _FakeGmiClient()
+    provider = _gmi_provider(monkeypatch, client)
+
+    async def exploding_start(*args, **kwargs):
+        raise RuntimeError("cannot write the runtime script")
+
+    monkeypatch.setattr(gmi.GmiSandbox, "start_daemon", exploding_start)
+
+    with pytest.raises(RuntimeError):
+        await provider.create(envs={}, timeout=600)
+
+    assert client.sandboxes_data[0].deleted is True
+    assert client.closed is True

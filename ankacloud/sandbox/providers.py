@@ -37,6 +37,7 @@ from .catalog import (
     kind_spec,
 )
 from .e2b import E2BSandboxProvider
+from .gmi import GmiSandboxProvider
 from .runta import RuntaSandboxProvider
 from .settings import SandboxSettings
 from .luxor import LuxorSandboxProvider
@@ -44,7 +45,8 @@ from .luxor import LuxorSandboxProvider
 logger = logging.getLogger(__name__)
 
 #: The environment variable each kind's key falls back to.
-_ENV_KEYS = {"e2b": "E2B_API_KEY", "luxor": "LUXOR_API_KEY", "runta": "RUNTA_API_KEY"}
+_ENV_KEYS = {"e2b": "E2B_API_KEY", "luxor": "LUXOR_API_KEY", "runta": "RUNTA_API_KEY",
+             "gmi": "GMI_SANDBOX_API_KEY"}
 
 #: Names an older control plane read for the same key. Still honoured, after
 #: the current one, so an unattended install that was configured before the
@@ -57,6 +59,7 @@ _KIND_CLASSES = {
     "e2b": E2BSandboxProvider,
     "luxor": LuxorSandboxProvider,
     "runta": RuntaSandboxProvider,
+    "gmi": GmiSandboxProvider,
 }
 
 
