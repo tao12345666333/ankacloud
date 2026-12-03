@@ -461,6 +461,13 @@ textarea.input { height: auto; padding: 9px 11px; resize: vertical; line-height:
                   border-radius: 5px; cursor: pointer; }
 .msg-foot .copy:hover { background: var(--surface-2); color: var(--text); }
 .msg-foot .copy svg { width: 12px; height: 12px; }
+/* Per-response speed: estimated tokens/s and TTFT. The live value sits in the
+   always-visible label row; the settled one in the hover-revealed footer,
+   next to Copy. */
+.msg-foot .speed { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-3);
+                   white-space: nowrap; cursor: help; }
+.speed-live { margin-left: auto; font-family: var(--font-mono); font-size: 10.5px;
+              color: var(--text-3); white-space: nowrap; }
 
 .notice { display: flex; align-items: flex-start; gap: 9px; padding: 9px 12px; border-radius: var(--r-md);
           font-size: 13px; line-height: 1.55; }

@@ -882,3 +882,59 @@ async def test_create_thread_stores_provider_and_effort(service, store):
 async def test_create_thread_rejects_a_bad_effort(service):
     with pytest.raises(ValueError, match="unsupported effort"):
         service.create_thread(title="t", effort="extreme")
+
+
+async def test_speed_metrics_measured_per_response(service, store):
+    """Every streamed answer segment is timed: TTFT and estimated tok/s."""
+    svc = service
+    svc.runner.scripts.append([
+        {"type": "start", "turn_id": "turn-sp"},
+        {"type": "chunk", "content": "a" * 300},
+        {"type": "tool", "tool_name": "bash", "event": "call_start"},
+        {"type": "tool", "tool_name": "bash", "event": "call_complete", "success": True},
+        {"type": "chunk", "content": "b" * 300},
+        {"type": "complete", "turn_id": "turn-sp", "status": "completed"},
+    ])
+    thread = svc.create_thread(title="t")
+    await svc.send(thread["id"], "go")
+    await asyncio.wait_for(svc._turn_tasks[thread["id"]], timeout=2)
+
+    msg = store.get_message(thread["id"], "turn-sp", "assistant.message")
+    speed = msg["speed"]
+    # Two responses: before the tool call and after it.
+    assert len(speed) == 2
+    for seg in speed:
+        assert seg["chars"] == 300
+        assert seg["tokens"] == 100          # 300 chars / CHARS_PER_TOKEN(3)
+        assert seg["tokens_per_second"] > 0
+        assert seg["ttft_ms"] >= 0
+    assert msg["content"] == "a" * 300 + "b" * 300
+
+
+async def test_speed_metrics_absent_when_nothing_streamed(service, store):
+    """No chunks (e.g. a tool-only turn) means no speed field to render."""
+    svc = service
+    svc.runner.scripts.append([
+        {"type": "start", "turn_id": "turn-ns"},
+        {"type": "complete", "turn_id": "turn-ns", "status": "completed"},
+    ])
+    thread = svc.create_thread(title="t")
+    await svc.send(thread["id"], "go")
+    await asyncio.wait_for(svc._turn_tasks[thread["id"]], timeout=2)
+    msg = store.get_message(thread["id"], "turn-ns", "assistant.message")
+    assert msg is not None and "speed" not in msg
+
+
+async def test_speed_tracker_ttft_covers_the_wait_not_the_gap():
+    """TTFT runs from the request to the first token; the rate excludes it."""
+    from ankacloud.threads import _SpeedTracker
+
+    tracker = _SpeedTracker()
+    assert tracker.metrics() is None
+    tracker.on_frame({"type": "chunk", "content": "x" * 30})
+    tracker.on_frame({"type": "chunk", "content": "y" * 30})
+    seg, = tracker.metrics()
+    assert seg["chars"] == 60 and seg["tokens"] == 20
+    # TTFT starts at tracker construction, so it is positive here; the rate is
+    # over the streaming span only and therefore unbounded above by TTFT.
+    assert seg["ttft_ms"] >= 0

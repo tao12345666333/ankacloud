@@ -164,6 +164,78 @@ def work_branch(thread_id: str, title: str) -> str:
     return f"anka/{thread_id.removeprefix('t-')[:8]}-{slug or 'thread'}"
 
 
+# Rough chars-per-token ratio used to estimate output tokens from streamed
+# text. The sandbox's stream frames carry no usage (ankaloop's ``complete``
+# frame is {type, turn_id, status} only), so tokens/s is an estimate and the
+# UI renders it with a "~". ASCII-heavy output sits near 4 chars/token and CJK
+# near 1, hence the midpoint.
+CHARS_PER_TOKEN = 3.0
+
+
+class _SpeedTracker:
+    """Measure per-LLM-response speed from the frame stream a turn relays.
+
+    A turn with tool calls contains several LLM responses: the model streams an
+    answer segment, calls tools, then streams the next segment. Consecutive
+    ``chunk`` frames form one segment; any other frame (tool, terminal) ends it.
+
+    * ``ttft_ms`` — first chunk minus the segment's start: the turn's first
+      frame for the opening segment, the previous non-chunk frame afterwards
+      (the next LLM call starts as soon as the tool result is in).
+    * ``tokens_per_second`` — estimated tokens (chars / CHARS_PER_TOKEN) over
+      the segment's streaming span (first to last chunk): the generation rate
+      the provider sustains, TTFT excluded.
+
+    Only ``chunk`` frames count as text: reasoning is a separate channel the UI
+    shows collapsed, and mixing it in would inflate the answer's rate. Timing
+    uses frame-arrival times at the control plane (``time.monotonic``), so TTFT
+    and span share one clock and include relay buffering.
+    """
+
+    def __init__(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        self._segments: list[dict] = []
+        self._seg: dict | None = None
+        # When the next LLM call was (roughly) issued: the tracker starts just
+        # before the prompt stream opens, and every non-chunk frame means the
+        # agent went back to the model (tool result in, next call starting).
+        self._mark = self._loop.time()
+
+    def on_frame(self, frame: dict) -> None:
+        """Record one relayed frame; chunk frames extend the open segment."""
+        stamp = self._loop.time()
+        if frame.get("type") == "chunk" and frame.get("content"):
+            seg = self._seg
+            if seg is None:
+                seg = self._seg = {"start": self._mark, "first": stamp,
+                                   "last": stamp, "chars": 0}
+            seg["chars"] += len(frame["content"])
+            seg["last"] = stamp
+            return
+        # Any other frame ends the open segment and starts the wait for the
+        # next response (tool call, reasoning, terminal, error).
+        self._close_segment()
+        self._mark = stamp
+
+    def _close_segment(self) -> None:
+        seg, self._seg = self._seg, None
+        if seg is None or not seg["chars"]:
+            return
+        span_ms = max(1.0, (seg["last"] - seg["first"]) * 1000)
+        tokens = seg["chars"] / CHARS_PER_TOKEN
+        self._segments.append({
+            "ttft_ms": round((seg["first"] - seg["start"]) * 1000),
+            "chars": seg["chars"],
+            "tokens": round(tokens),
+            "tokens_per_second": round(tokens / (span_ms / 1000), 1),
+        })
+
+    def metrics(self) -> list[dict] | None:
+        """Segments measured so far; None when nothing streamed."""
+        self._close_segment()
+        return self._segments or None
+
+
 def thread_llm_overrides(model_id: str | None, effort: str | None) -> tuple[str | None, str | None]:
     """Validate a thread's LLM selection: a provider model row + optional effort.
 
@@ -388,9 +460,11 @@ class ThreadService:
             start_published = False
             assistant_text: list[str] = []
             had_error = False
+            speed = _SpeedTracker()
             try:
                 frames = _iter_frames(self.runner.prompt(thread, text), self.config.turn_stall_seconds)
                 async for frame in frames:
+                    speed.on_frame(frame)
                     ftype = frame.get("type", "chunk")
                     # ankaloop's HTTP client drops the NDJSON `start` frame, so
                     # capture turn_id from any frame that carries one and emit a
@@ -545,9 +619,15 @@ class ThreadService:
                 self.store.update_thread(
                     thread_id, agent_state="idle", current_turn_id=None, last_active_at=now()
                 )
+                metrics = speed.metrics()
+                payload = {"content": full_text}
+                if metrics:
+                    # Per-LLM-response speed (see _SpeedTracker): one entry per
+                    # streamed answer segment, rendered under the answer.
+                    payload["speed"] = metrics
                 await self.bus.publish(
                     thread_id=thread_id, turn_id=turn_id, type="assistant.message",
-                    payload={"content": full_text},
+                    payload=payload,
                 )
                 self._turn_completed(thread_id, turn_id, full_text)
                 self._turn_finished(thread_id, "completed")

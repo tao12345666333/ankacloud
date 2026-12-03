@@ -1358,10 +1358,36 @@ function msgText(el) {
   return clone.textContent.trim();
 }
 
-function footEl({ ts, turnId, text }) {
+/* Speed chips under an answer: one per LLM response inside the turn. The
+   token count is an estimate (chars/3, server-side — the sandbox's stream
+   carries no usage), hence the "~"; TTFT is first-chunk latency measured by
+   the control plane. */
+function fmtTTFT(ms) {
+  if (ms == null) return "";
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.max(1, Math.round(ms))}ms`;
+}
+
+function speedChip(seg) {
+  const parts = [`~${Math.round(seg.tokens_per_second)} tok/s`];
+  if (seg.ttft_ms != null) parts.push(`TTFT ${fmtTTFT(seg.ttft_ms)}`);
+  return parts.join(" · ");
+}
+
+function speedEl(speed) {
+  if (!Array.isArray(speed) || !speed.length) return null;
+  const el = h("span", { class: "speed" });
+  el.textContent = speed.map(speedChip).join(" / ");
+  el.title = "Estimated from streamed characters (~3 chars/token); TTFT is the "
+    + "latency to the first token of each response, measured at the control plane.";
+  return el;
+}
+
+function footEl({ ts, turnId, text, speed }) {
   const f = h("div", { class: "msg-foot" });
   if (ts) f.appendChild(h("span", { text: relTime(ts) }));
   if (turnId) f.appendChild(h("span", { class: "turn-id", text: turnId }));
+  const spd = speedEl(speed);
+  if (spd) f.appendChild(spd);
   const btn = h("button", { class: "copy", type: "button", title: "Copy", "aria-label": "Copy message",
                             html: `${icon("copy")}<span>Copy</span>` });
   btn.onclick = async () => {
@@ -1425,14 +1451,14 @@ function addUserBubble(content, ts, turnId, { replay = false } = {}) {
    rows, then the answer. The answer's label, text and footer form one group so
    that later tool calls (which append their own block to the turn) can never
    land inside the answer and wipe it. */
-function addAgentText(html, { ts, turnId } = {}) {
+function addAgentText(html, { ts, turnId, speed } = {}) {
   const turnEl = ensureTurn(turnId);
   const group = h("div", { class: "answer" });
   group.appendChild(h("div", { class: "agent-label", html: `<span class="agent-avatar"></span><span>Agent</span>` }));
   const body = h("div", { class: "agent-text" });
   body.innerHTML = html;
   group.appendChild(body);
-  group.appendChild(footEl({ ts, turnId, text: () => body.textContent.trim() }));
+  group.appendChild(footEl({ ts, turnId, text: () => body.textContent.trim(), speed }));
   agentBlock(turnEl).appendChild(group);
   scrollToBottom();
   return body;
@@ -1500,11 +1526,37 @@ function toolChip(p, turnId) {
 }
 
 /* ---------------- streaming ---------------- */
-function startStreaming(turnId) {
+function startStreaming(turnId, { fromChunk = false } = {}) {
   const body = addAgentText('<span class="cursor"></span>', { turnId });
   body.classList.add("streaming");
-  state.turn = { id: turnId, el: body, turnEl: body.closest(".turn"), text: "", reasoning: "", reasoningEl: null };
+  // Live speed for the streaming answer, same estimate as the server's
+  // (chars/3): chars and first-chunk timestamp, driven by chunk events.
+  // `fromChunk` marks a stream joined mid-answer (reconnect): its start is not
+  // the request, so TTFT is not shown for it.
+  state.turn = { id: turnId, el: body, turnEl: body.closest(".turn"), text: "", reasoning: "", reasoningEl: null,
+                 startedAt: performance.now(), firstChunkAt: null, fromChunk };
   scrollToBottom();
+}
+
+/* Live per-chunk speed while an answer streams, in the always-visible answer
+   label row; the terminal assistant.message replaces it with the
+   server-measured, persisted values in the footer. */
+function liveSpeed() {
+  const t = state.turn;
+  if (!t) return;
+  const label = t.turnEl?.querySelector(":scope > .agent-block > .answer > .agent-label");
+  if (!label) return;
+  const chars = t.text.length;
+  let el = label.querySelector(".speed-live");
+  if (!chars) { el?.remove(); return; }
+  if (!el) { el = h("span", { class: "speed-live" }); label.appendChild(el); }
+  const now = performance.now();
+  const span = Math.max(1, (now - (t.firstChunkAt ?? now)) / 1000);
+  let text = `~${Math.round(chars / 3 / span)} tok/s`;
+  if (!t.fromChunk && t.firstChunkAt != null) {
+    text += ` · TTFT ${fmtTTFT(Math.max(0, t.firstChunkAt - t.startedAt))}`;
+  }
+  el.textContent = text;
 }
 
 const thinkingEl = () => {
@@ -1525,6 +1577,7 @@ function paintStreaming() {
     paintScheduled = false;
     if (!state.turn) return;
     state.turn.el.innerHTML = renderMarkdown(state.turn.text);
+    liveSpeed();
     scrollToBottom();
   });
 }
@@ -1544,6 +1597,20 @@ function finishStreaming() {
   state.lastBubble = { id, el };
 }
 
+/* Replace whatever speed chip a footer shows with the server-measured values
+   (terminal assistant.message); an absent `speed` means "not measured" (the
+   stream was lost and the turn was recovered by polling), so clear it. */
+function setAnswerSpeed(answerEl, speed) {
+  const foot = answerEl?.querySelector(":scope > .msg-foot");
+  if (foot) {
+    foot.querySelectorAll(".speed").forEach((n) => n.remove());
+    const el = speedEl(speed);
+    if (el) foot.insertBefore(el, foot.querySelector(".copy"));
+  }
+  // The live chip in the label row has served its purpose either way.
+  answerEl?.querySelectorAll(".speed-live").forEach((n) => n.remove());
+}
+
 function applyEvent(ev, { replay = false } = {}) {
   if (ev.seq <= state.lastSeq) return;
   state.lastSeq = ev.seq;
@@ -1560,7 +1627,7 @@ function applyEvent(ev, { replay = false } = {}) {
       startStreaming(ev.turn_id);
       break;
     case "chunk": {
-      if (!state.turn) startStreaming(ev.turn_id);
+      if (!state.turn) startStreaming(ev.turn_id, { fromChunk: true });
       const t = state.turn;
       // A tool group or reasoning block may have been inserted between the
       // chunks; the answer keeps its own body, so find it again.
@@ -1571,6 +1638,7 @@ function applyEvent(ev, { replay = false } = {}) {
         t.turnEl = turnEl;
       }
       t.text += p.content || "";
+      if (t.firstChunkAt == null) t.firstChunkAt = performance.now();
       paintStreaming();
       break;
     }
@@ -1612,18 +1680,22 @@ function applyEvent(ev, { replay = false } = {}) {
     }
     case "assistant.message": {
       const full = p.content || "";
-      if (state.turn && state.turn.id === ev.turn_id) finishStreaming();
+      // The streamed answer's group, before finishStreaming() drops the handle:
+      // its footer is where the live chip is replaced by the measured one.
+      const streamed = state.turn && state.turn.id === ev.turn_id ? state.turn.el.closest(".answer") : null;
+      if (streamed) finishStreaming();
       const prev = state.lastBubble && state.lastBubble.id === ev.turn_id ? state.lastBubble.el : null;
       if (full.trim() && (!prev || prev.dataset.streamed !== full.trim())) {
         if (prev) {
           prev.innerHTML = renderMarkdown(full);
           prev.dataset.streamed = full.trim();
         } else {
-          addAgentText(renderMarkdown(full), { ts: ev.created_at, turnId: ev.turn_id });
+          addAgentText(renderMarkdown(full), { ts: ev.created_at, turnId: ev.turn_id, speed: p.speed });
         }
       } else if (!prev && full.trim()) {
-        addAgentText(renderMarkdown(full), { ts: ev.created_at, turnId: ev.turn_id });
+        addAgentText(renderMarkdown(full), { ts: ev.created_at, turnId: ev.turn_id, speed: p.speed });
       }
+      setAnswerSpeed(streamed || prev?.closest(".answer"), p.speed);
       setRunning(false);
       break;
     }
