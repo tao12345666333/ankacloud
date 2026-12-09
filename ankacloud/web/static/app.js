@@ -853,8 +853,23 @@ async function archiveThread(id) {
   if (!ok) return;
   try {
     await api(`/api/threads/${id}/archive`, { method: "POST", body: "{}" });
+    markThreadArchived(id);
     refreshThreads();
   } catch (e) { toast(e.message, "error"); }
+}
+
+/* Reflect an archive in the objects the open view reads. The server sets
+   archived_at, but the thread's menu and the composer read state.currentThread
+   and the sidebar rows, and refreshThreads() only re-fetches the list — so
+   without this the open thread keeps offering "Archive thread" for a thread
+   that is already gone (a second click re-runs the archive). */
+function markThreadArchived(id) {
+  const archivedAt = Date.now() / 1000;
+  for (const t of [state.currentThread, ...state.threads]) {
+    if (t && t.id === id && !t.archived_at) t.archived_at = archivedAt;
+  }
+  if (state.currentId === id && state.currentThread) renderThreadHeader(state.currentThread);
+  updateComposer();
 }
 
 /* New thread: pick a project, model and effort (and optionally skills) before
@@ -1660,6 +1675,7 @@ function applyEvent(ev, { replay = false } = {}) {
     case "thread.archived":
       addNotice("muted", "Thread archived — the sandbox was destroyed.", ev.turn_id);
       setRunning(false);
+      markThreadArchived(ev.thread_id);
       refreshThreads();
       break;
     case "thread.titled":

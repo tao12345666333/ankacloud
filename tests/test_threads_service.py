@@ -348,6 +348,36 @@ async def test_archive_kills_sandbox(service, store):
     assert svc.runner.provider.sandbox.killed is True
 
 
+class _CountingDreamer:
+    def __init__(self):
+        self.requests = 0
+
+    def request_dream(self) -> None:
+        self.requests += 1
+
+
+async def test_archive_is_idempotent(service, store):
+    """A second archive on an already-archived thread is a no-op: the web menu
+    stays open across the first click, and re-running archive would back up the
+    session again, kill a dead sandbox, publish a second thread.archived and
+    wake the dreamer a second time."""
+    svc = service
+    dreamer = _CountingDreamer()
+    svc.dreamer = dreamer
+    thread = svc.create_thread(title="t")
+
+    await svc.archive(thread["id"])
+    archived_at = store.get_thread(thread["id"])["archived_at"]
+    await svc.archive(thread["id"])
+
+    archived_events = [e for e in store.get_events(thread["id"]) if e["type"] == "thread.archived"]
+    assert len(archived_events) == 1
+    assert svc.runner.backups == [thread["id"]]
+    assert dreamer.requests == 1
+    # The first archive's timestamp is kept, not overwritten.
+    assert store.get_thread(thread["id"])["archived_at"] == archived_at
+
+
 # -- interrupted-turn sweep (control-plane restart mid-turn) ---------------
 
 def _orphan(store, turn_id, tid="t-orphan", *, sandbox_state="running",
