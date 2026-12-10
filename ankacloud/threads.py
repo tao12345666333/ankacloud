@@ -827,6 +827,12 @@ class ThreadService:
         thread = self.store.get_thread(thread_id)
         if thread is None:
             raise KeyError(thread_id)
+        # Archiving is idempotent: a second request (a menu left open, a
+        # retried call, the Telegram binding outliving the web action) must
+        # not run the backup again, kill an already-dead sandbox, publish a
+        # second thread.archived or wake the dreamer once more.
+        if thread.get("archived_at") is not None:
+            return
         task = self._turn_tasks.get(thread_id)
         if task is not None and not task.done():
             task.cancel()
