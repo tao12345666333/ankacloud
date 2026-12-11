@@ -28,7 +28,7 @@ docker run -d --name ankacloud --restart unless-stopped \
   -v ankacloud-data:/data \
   ghcr.io/tao12345666333/ankacloud:1
 
-curl http://127.0.0.1:8000/api/health    # {"ok": true, "version": "1.0.0"}
+curl http://127.0.0.1:8000/api/health    # {"ok": true, "version": "1.1.0"}
 ```
 
 Open <http://127.0.0.1:8000> and add a sandbox provider and a model provider in Settings.
