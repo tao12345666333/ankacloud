@@ -2058,7 +2058,7 @@ async function renderGeneralSettings(pane, meta) {
         h("div", { class: "lr-main" },
           h("div", { class: "lr-title", text: "ankacloud" }),
           h("div", { class: "lr-sub", text: health ? `Control plane v${health.version} · healthy` : "Control plane unreachable" }))),
-      h("div", { class: "hint", text: "Each thread runs an ankaloop agent inside its own E2B sandbox; idle sandboxes pause automatically and resume on the next message." })));
+      h("div", { class: "hint", text: "Each thread runs an ankaloop agent inside its own sandbox (E2B by default, or a local Docker container); idle sandboxes pause automatically and resume on the next message." })));
 }
 
 /* ---------------- Projects ---------------- */
@@ -2090,7 +2090,8 @@ async function renderSandboxSettings(pane, meta) {
     list.appendChild(emptyCard(
       "<strong>No sandbox providers yet.</strong><br>" +
       "Sandboxes run on the E2B settings in the control-plane env by default. " +
-      "Add a provider to switch runtimes (Luxor, a self-hosted E2B, …) or to configure it from here."));
+      "Add a provider to switch runtimes — Docker runs them on this machine with no account at all; " +
+      "Luxor, Runta, GMI Cloud and a self-hosted E2B also work."));
   }
   for (const v of providers) {
     const spec = def(v.kind);
@@ -2117,6 +2118,7 @@ async function renderSandboxSettings(pane, meta) {
     const caps = (spec ? spec.capabilities : [])
       .map((c) => `<span class="chip" title="${escapeHtml(CAP_LABELS[c] || c)}">${escapeHtml(c)}</span>`).join(" ");
     const keyLen = v.settings && v.settings.api_key && v.settings.api_key.len;
+    const needsKey = !!(spec && (spec.settings || []).some((s) => s.secret));
     list.appendChild(h("div", { class: "list-row" },
       h("div", { class: "lr-main" },
         h("div", { class: "lr-title" }, h("span", { text: v.name }),
@@ -2125,7 +2127,7 @@ async function renderSandboxSettings(pane, meta) {
             ? h("span", { class: "chip chip-warn", title: "Not tested end to end by ankacloud", text: "unverified" })
             : h("span", { class: "chip chip-ok", title: "Tested end to end", text: "verified" }),
           v.is_default ? h("span", { class: "chip chip-accent", text: "default" }) : null),
-        h("div", { class: "lr-sub", text: `kind ${v.kind} · key ${keyLen ? `stored (${keyLen} chars)` : "env"}` }),
+        h("div", { class: "lr-sub", text: `kind ${v.kind} · ${needsKey ? `key ${keyLen ? `stored (${keyLen} chars)` : "env"}` : "no credentials"}` }),
         h("div", { class: "lr-sub chips", html: caps })),
       actions));
   }
@@ -2377,16 +2379,20 @@ function openSandboxProviderEditor(pane, v, spec, catalogKinds) {
   }
 
   const err = h("div", { class: "inline-error" });
-  const ping = h("button", { class: "btn btn-outline btn-sm", type: "button", html: `${icon("cube")}<span>Check API key</span>` });
+  // A provider that needs no credential (Docker) still gets a connection
+  // check; there is just nothing to type in first.
+  const needsKey = allSettings.some((s) => s.secret);
+  const ping = h("button", { class: "btn btn-outline btn-sm", type: "button",
+    html: `${icon("cube")}<span>${needsKey ? "Check API key" : "Test connection"}</span>` });
   ping.onclick = async () => {
     const settings = collectSettings(fields, activeSpec);
-    if (!settings.api_key) { err.textContent = "Enter an API key first"; return; }
+    if (needsKey && !settings.api_key) { err.textContent = "Enter an API key first"; return; }
     ping.disabled = true;
     try {
       const kind = v ? v.kind : (isCustom ? "custom:" + activeSpec.kind : activeSpec.kind);
       const path = v ? `/api/sandbox-providers/${v.id}/ping` : "/api/sandbox-providers/ping";
       const res = await api(path, { method: "POST", body: JSON.stringify({ kind, settings }) });
-      toast(`Key OK — ${res.detail}`);
+      toast(`${needsKey ? "Key OK" : "Connection OK"} — ${res.detail}`);
     } catch (e) { err.textContent = e.message; }
     finally { ping.disabled = false; }
   };
@@ -2522,7 +2528,7 @@ async function openProjectEditor(pane, p) {
   const field = (label, ...nodes) => h("div", { class: "field" }, h("label", { text: label }), ...nodes);
 
   // Machine size is a create-time choice only where the provider has the
-  // ``sizing`` capability (Luxor, Runta). E2B and GMI fix it when the
+  // ``sizing`` capability (Luxor, Runta, Docker). E2B and GMI fix it when the
   // template is built, so there it is shown read-only instead of being
   // editable.
   const runtimeSpec = (kind) => (state.sandboxCatalog || []).find((k) => k.kind === kind);
@@ -2572,7 +2578,7 @@ async function openProjectEditor(pane, p) {
     field("Sidebar color", h("div", { class: "color-row" }, f.color),
       h("div", { class: "help", text: "Tints this project's group and every thread in it, so a thread's project is readable at a glance." })),
     h("div", { class: "grid-2" }, field("Sandbox template", f.template), field("Default model provider", f.provider)),
-    field("Sandbox runtime", f.sandboxProvider, h("div", { class: "help", text: "Which cloud sandbox runs this project's threads; empty uses the global default or the control-plane env's E2B settings." })),
+    field("Sandbox runtime", f.sandboxProvider, h("div", { class: "help", text: "Which sandbox runtime runs this project's threads; empty uses the global default or the control-plane env's E2B settings." })),
     sizeRow,
     field("Environment", f.env, h("div", { class: "help", text: p
       ? "Saving replaces env wholesale and existing values are not shown — re-enter the values you keep."

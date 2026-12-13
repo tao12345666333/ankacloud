@@ -257,26 +257,34 @@ class Config:
     def memory_url(self, sandbox: object | None = None) -> str:
         """Base URL sandboxes use to reach this control plane.
 
-        ``ANKACLOUD_MEMORY_PUBLIC_URL`` wins. Otherwise a loopback
-        ``ANKACLOUD_PUBLIC_URL`` (the local-dev default) is unreachable from a
-        sandbox — there ``127.0.0.1`` is the sandbox itself — so it is swapped
-        for the sandbox's own host for the control-plane port. With no
-        ``ANKACLOUD_PUBLIC_URL`` at all, the sandbox's host is the only guess
-        there is, and memory stays local only when the provider cannot give
-        one (see ``render_sandbox_config_toml``).
+        ``ANKACLOUD_MEMORY_PUBLIC_URL`` wins. Otherwise the sandbox's own view
+        of the control plane is used when its provider has one (Docker: the
+        host gateway, or the control plane's container on a shared network),
+        which is what makes a local stack work with no public URL at all.
+        Without that, a loopback ``ANKACLOUD_PUBLIC_URL`` (the local-dev
+        default) is unreachable from a sandbox — there ``127.0.0.1`` is the
+        sandbox itself — so it is swapped for the sandbox's own host for the
+        control-plane port. With no ``ANKACLOUD_PUBLIC_URL`` at all, the
+        sandbox's host is the only guess there is, and memory stays local only
+        when the provider cannot give one (see ``render_sandbox_config_toml``).
         """
         base = self.memory_public_url.rstrip("/")
+        parsed = urlparse(base) if base else None
+        port = (parsed.port if parsed else None) or int(_env("ANKACLOUD_PORT", "8000") or "8000")
+        if base and (parsed.hostname or "") not in ("127.0.0.1", "localhost", "::1", "0.0.0.0"):
+            return base
+        local = getattr(sandbox, "control_plane_url", None) if sandbox is not None else None
+        if local is not None:
+            url = local(port)
+            if url:
+                return url
         if not base:
             if sandbox is None:
                 return base
             # Nothing configured: the sandbox's own host for this port is the
             # only address it could reach the control plane on.
             url = getattr(sandbox, "url_for", None)
-            return url(int(_env("ANKACLOUD_PORT", "8000") or "8000")) if url else ""
-        parsed = urlparse(base)
-        if (parsed.hostname or "") not in ("127.0.0.1", "localhost", "::1", "0.0.0.0"):
-            return base
-        port = parsed.port or int(_env("ANKACLOUD_PORT", "8000") or "8000")
+            return url(port) if url else ""
         url = getattr(sandbox, "url_for", None)
         if url is None:
             return base

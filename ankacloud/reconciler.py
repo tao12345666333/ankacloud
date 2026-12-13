@@ -70,13 +70,23 @@ class Reconciler:
         return providers.available()
 
     async def run_forever(self) -> None:
-        if not self._provider_available():
-            # Without credentials nothing can run or be maintained; retrying
-            # provider calls would only spam the log every tick.
-            logger.info("reconciler disabled: no sandbox provider has an API key")
-            return
+        """Tick forever, waiting for a provider to become usable.
+
+        The availability check must not end the loop: on an install configured
+        entirely through the Web UI there is no provider when the process
+        starts and the first one is added minutes later. Ending here would
+        leave that install with no reconciler until a restart — no idle pause,
+        no orphan sweep, no token rotation.
+        """
+        waiting = False
         while True:
             await asyncio.sleep(self.interval)
+            if not self._provider_available():
+                if not waiting:
+                    logger.info("reconciler waiting: no usable sandbox provider is configured yet")
+                    waiting = True
+                continue
+            waiting = False
             try:
                 await self.tick()
             except Exception:

@@ -42,8 +42,8 @@ Two consequences worth knowing:
 
 | Where | What |
 | --- | --- |
-| Settings → **Sandbox** | Sandbox provider rows (E2B, Luxor, Runta, GMI Cloud, or a self-hosted E2B): API key plus whatever that runtime needs (endpoint, template/image, default machine size), and which row is the default. GMI needs a **template** — it has no base-image launch — and its machine size comes from that template. |
-| Settings → **Sandbox** → *Sandbox lifecycle & size* | Sandbox lifetime, pause-after-idle, kill-paused-after, default vCPU / RAM (the size applies only to providers that can size a sandbox per thread — Luxor and Runta; an E2B or GMI sandbox takes its size from its template's build) |
+| Settings → **Sandbox** | Sandbox provider rows (E2B, Luxor, Runta, GMI Cloud, a self-hosted E2B, or a local **Docker** daemon): API key plus whatever that runtime needs (endpoint, template/image, default machine size), and which row is the default. GMI needs a **template** — it has no base-image launch — and its machine size comes from that template. Docker needs no credential. |
+| Settings → **Sandbox** → *Sandbox lifecycle & size* | Sandbox lifetime, pause-after-idle, kill-paused-after, default vCPU / RAM (the size applies only to providers that can size a sandbox per thread — Luxor, Runta and Docker; an E2B or GMI sandbox takes its size from its template's build) |
 | Settings → **Model providers** | Any OpenAI-compatible endpoint (OpenRouter, a gateway, a local vLLM) or a native Anthropic/Gemini provider: api type, base URL, key, models with context/output limits and reasoning effort, which one is the global default |
 | Settings → **Projects** | Per repository: repo URL, default branch, sandbox provider, template, model provider, machine size (sizing providers only), shared env/secrets, sidebar colour |
 | Settings → **Skills** / **MCP servers** | File-backed skills and remote MCP servers |
@@ -147,6 +147,34 @@ Only needed when you are not configuring E2B as a provider row in the UI.
 | `E2B_DOMAIN` | empty | Self-hosted E2B domain (empty = E2B cloud) |
 | `E2B_TEMPLATE` | empty | Template name; its build fixes the machine size (`deploy/template/build.py`) |
 | `E2B_USE_CUSTOM_TEMPLATE` | `0` | `1` only when the template's start command already runs `anka serve`. Note that a start command does not receive the sandbox envs (including its `ANKA_API_KEY`), so such a server comes up unauthenticated — prefer `0`. |
+
+### Local Docker specifics
+
+The Docker provider runs each thread in a container on a local Docker daemon: an image, a network,
+and nothing to authenticate with. It is the zero-account way to try ankacloud, and it is **not** an
+isolation boundary — containers share this machine's kernel, and the daemon it talks to is root
+there. Use E2B, Luxor, Runta or GMI Cloud when the code being run is untrusted.
+
+| Setting (Settings → Sandbox) | Default | Meaning |
+| --- | --- | --- |
+| Image | `ghcr.io/tao12345666333/ankacloud-sandbox:1` | Agent image. `docker compose` at the repository root builds it; any image with `anka` or `uv` also works (one with neither gets ankaloop installed on first start). |
+| Docker network | empty | Network sandbox containers join. Empty uses the control plane's own network when it runs in a container, else Docker's `bridge`. |
+
+- **Control plane in a container** (the root `docker-compose.yml`): sandboxes join the control
+  plane's network and reach the Memory API and `anka serve` over container IPs. Nothing is
+  published to the host and no public URL is needed.
+- **Control plane on the host**: the agent port is published on `127.0.0.1`, and sandboxes reach the
+  host as `host.docker.internal` (the container gets an explicit `host-gateway` entry). The process
+  needs access to the Docker socket — add your user to the `docker` group, otherwise every create
+  fails with `permission denied ... /var/run/docker.sock`. A loopback-only control plane
+  (`ANKACLOUD_HOST=127.0.0.1`, the default) cannot be reached that way: run it with
+  `ANKACLOUD_HOST=0.0.0.0`, or set `ANKACLOUD_MEMORY_PUBLIC_URL` to an address the sandboxes can
+  reach.
+- A container has no expiry, so `SANDBOX_TIMEOUT_SECONDS` does not apply. Idle sandboxes pause
+  (their processes are frozen and resume in place) and paused ones are removed after
+  `PAUSED_KILL_HOURS`.
+- Only the agent port is mapped. The `/portal/` preview proxy reports that this provider cannot
+  publish another port.
 
 ## LLM variable fallbacks
 
