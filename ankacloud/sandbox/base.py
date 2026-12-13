@@ -81,6 +81,16 @@ class SandboxHandle:
         """
         return None
 
+    def control_plane_url(self, port: int) -> str | None:
+        """URL this sandbox uses to reach the control plane's port.
+
+        Only a provider whose sandboxes run beside the control plane can
+        answer (Docker: the container's own view of the host, or the control
+        plane's container address). ``None`` means the sandbox has no special
+        view and the configured memory URL applies instead.
+        """
+        return None
+
     async def expose(self, port: int, *, ttl: float = 3600) -> str:
         """Public HTTPS URL for a sandbox port (portal, §9.2).
 

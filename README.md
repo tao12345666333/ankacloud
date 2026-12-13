@@ -55,6 +55,21 @@ box.
 
 ## Quick start
 
+Try it on your own machine — no cloud sandbox account, no API keys beyond your model:
+
+```bash
+git clone https://github.com/tao12345666333/ankacloud && cd ankacloud
+docker compose up --build
+```
+
+Open <http://127.0.0.1:8000>, add a **Model provider** (any OpenAI-compatible endpoint), then in
+**Settings → Sandbox** add a provider of kind **Local Docker** and make it the default. Every
+thread then runs in a container on this machine, and its memory still lives in the control plane.
+Those sandboxes share your Docker daemon — this path is for local development and single-user use,
+not for untrusted code.
+
+Prefer a managed sandbox? Run the control plane alone:
+
 ```bash
 docker run -d --name ankacloud --restart unless-stopped \
   -p 127.0.0.1:8000:8000 -v ankacloud-data:/data \
@@ -64,7 +79,7 @@ docker run -d --name ankacloud --restart unless-stopped \
 Open <http://127.0.0.1:8000>, then add two things in **Settings**:
 
 1. **Sandbox** → a provider and its API key (E2B by default; Luxor, Runta, GMI Cloud and a
-   self-hosted E2B also work).
+   self-hosted E2B also work, and Docker needs no key).
 2. **Model providers** → any OpenAI-compatible endpoint (OpenRouter, a gateway, your own vLLM) and
    the models you want.
 

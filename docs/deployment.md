@@ -57,6 +57,24 @@ yourself: `docker build -t ankacloud .`
 
 Upgrade with `docker compose pull && docker compose up -d`; back up the `ankacloud-data` volume.
 
+### Everything local: the Docker sandbox stack
+
+The repository's root `docker-compose.yml` also runs the **Docker sandbox provider**: it mounts the
+Docker socket so the control plane can create one container per thread, builds the agent image
+(`deploy/docker/Dockerfile`), and points sandboxes at `http://ankacloud:8000` for memory. No cloud
+sandbox account and no public URL are needed.
+
+```bash
+docker compose up --build      # builds both images, starts the control plane on 127.0.0.1:8000
+```
+
+In Settings → Sandbox add a provider of kind **Local Docker** and make it the default. The
+mounted socket is root on this host, so this stack is for local development and single-user
+self-hosting, not for untrusted code. The `sandbox-image` service exists only to build the image;
+it runs `true` and exits. Sandbox containers carry the label `ankacloud.sandbox`, stop when their
+thread is archived, and `docker ps --filter label=ankacloud.sandbox` lists any that remain.
+
+
 ## Bare metal (systemd)
 
 [`deploy/README.md`](../deploy/README.md) is the full guide. In short:

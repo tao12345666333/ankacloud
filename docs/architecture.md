@@ -108,8 +108,9 @@ cannot pause still works (its idle sandboxes are killed and recreated), and one 
 network rules gets project secrets as environment variables instead. The catalogue lives in
 `ankacloud/sandbox/catalog.py` and drives both the runner and the Web UI form.
 
-Verified today: **E2B** (cloud and self-hosted), **Luxor**, **Runta**, **GMI Cloud**. A
-self-hosted E2B is declared as a custom provider and is presented as unverified, because that exact
+Verified today: **E2B** (cloud and self-hosted), **Luxor**, **Runta**, **GMI Cloud**, and
+**Docker** — one local container per thread, the zero-account way to try the project. A self-hosted
+E2B is declared as a custom provider and is presented as unverified, because that exact
 deployment has not been exercised here.
 
 GMI differs from the others in one way worth knowing before wiring it: a sandbox is launched from a
@@ -118,6 +119,13 @@ product — a launch-time product override is rejected, so the provider declares
 capability and a project's vCPU/RAM do not apply. Commands run as root with the data plane's own
 `HOME` (`/workspace`); the adapter pins `HOME=/home/user` and creates that directory at create time,
 because the agent layout (`.config/ankaloop`, the repo checkout, the git identity) assumes it.
+
+Docker is a local runtime, not an isolation boundary: containers share the host kernel and its
+Docker daemon. It publishes only the agent port, so `/portal/` preview URLs are unavailable, and it
+places sandboxes on the control plane's own Docker network when the control plane runs in a
+container (the compose stack). On a host-run control plane it uses Docker's bridge, publishes the
+agent port on loopback and reaches the host as `host.docker.internal` — which is why such a
+deployment has to listen on a non-loopback interface for the memory API to be reachable.
 
 ## GitHub
 
@@ -140,7 +148,7 @@ ankacloud/
   reconciler.py pause / extend / recreate / archive / orphan sweep
   store.py      SQLite: threads, events, providers, settings
   events.py     event bus + SSE fan-out
-  sandbox/      provider catalogue + E2B / Luxor / Runta / GMI, lifecycle settings
+  sandbox/      provider catalogue + E2B / Docker / Luxor / Runta / GMI, lifecycle settings
   memory/       memory API, profile push, dreamer
   home/         the resident home agent and its tools
   channels/     Telegram channel, completion notifications

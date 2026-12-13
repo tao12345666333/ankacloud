@@ -30,10 +30,24 @@ LABEL org.opencontainers.image.title="ankacloud" \
       org.opencontainers.image.version="${VERSION}"
 
 # git + ca-certificates: ankaloop hooks and GitHub helpers shell out to git over HTTPS.
-RUN apt-get update \
- && apt-get install -y --no-install-recommends git ca-certificates \
- && rm -rf /var/lib/apt/lists/* \
- && useradd --system --uid 10001 --create-home --home-dir /data --shell /usr/sbin/nologin ankacloud
+# curl + the docker CLI: the local Docker sandbox provider (sandbox/docker.py) drives
+# the daemon whose socket a deployment mounts; the CLI is the provider's whole
+# interface, so the image has to carry it.
+ARG DOCKER_CLI_VERSION=
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends git ca-certificates curl; \
+    rm -rf /var/lib/apt/lists/*; \
+    case "$(dpkg --print-architecture)" in \
+      amd64) cli_arch=x86_64 ;; \
+      arm64) cli_arch=aarch64 ;; \
+      *) echo "no Docker CLI for $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac; \
+    base="https://download.docker.com/linux/static/stable/${cli_arch}"; \
+    version="${DOCKER_CLI_VERSION:-$(curl -fsSL "${base}/" | grep -o 'docker-[0-9.]*\.tgz' | sed 's/^docker-//; s/\.tgz$//' | sort -V | tail -1)}"; \
+    curl -fsSL "${base}/docker-${version}.tgz" | tar -xz -C /usr/local/bin --strip-components=1 docker/docker; \
+    docker --version; \
+    useradd --system --uid 10001 --create-home --home-dir /data --shell /usr/sbin/nologin ankacloud
 
 COPY --from=builder --chown=ankacloud:ankacloud /app/.venv /app/.venv
 

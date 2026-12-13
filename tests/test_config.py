@@ -133,6 +133,26 @@ def test_sandbox_config_memory_url_overrides_public_url(tmp_path, monkeypatch):
     assert memory.token != "mem-tok"  # per-thread HMAC, not the master token
 
 
+def test_memory_url_uses_a_local_providers_view_of_the_control_plane(config):
+    """A Docker sandbox reaches the control plane by the host gateway (or the
+    control plane's container IP), never by the sandbox's own loopback."""
+
+    class LocalSandbox:
+        def control_plane_url(self, port):
+            return f"http://host.docker.internal:{port}"
+
+    sandbox = LocalSandbox()
+    config.public_url = ""
+    assert config.memory_url(sandbox) == "http://host.docker.internal:8000"
+    # The host-run local-dev default is loopback, which inside a sandbox is
+    # the sandbox itself: the provider's view still wins.
+    config.public_url = "http://127.0.0.1:8000"
+    assert config.memory_url(sandbox) == "http://host.docker.internal:8000"
+    # An explicit memory callback address is deliberate and stays.
+    config._memory_public_url = "https://mem.example"
+    assert config.memory_url(sandbox) == "https://mem.example"
+
+
 def test_env_fallback_profile_keeps_api_type_and_model_config(tmp_path, monkeypatch):
     """No provider configured: the env settings become the `default` profile.
 

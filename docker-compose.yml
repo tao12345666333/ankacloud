@@ -1,0 +1,46 @@
+# Try ankacloud on this machine with no cloud account: one control plane
+# container, plus one local Docker container per thread.
+#
+#   docker compose up --build
+#   open http://127.0.0.1:8000
+#
+# Then in Settings → Sandbox add a provider of kind "Local Docker" and make
+# it the default, and in Settings → Model providers add any OpenAI-compatible
+# endpoint. Sandboxes are created through the host's Docker daemon, which is
+# why its socket is mounted below: that is root on this machine. This stack is
+# for local development and single-user self-hosting, not for untrusted code —
+# use E2B, Luxor, Runta or GMI Cloud when the agent must be isolated.
+
+services:
+  ankacloud:
+    build: .
+    image: ghcr.io/tao12345666333/ankacloud:local
+    restart: unless-stopped
+    # The Docker socket is root-owned and the image runs as an unprivileged
+    # user; this process is already root-equivalent through that socket.
+    user: "0:0"
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      # Sandboxes join this container's Docker network and reach the Memory
+      # API by service name, so cross-thread memory works with no public URL,
+      # tunnel or E2B key. Swap the token before putting this anywhere shared:
+      # it is the HMAC key for every thread's memory scope.
+      ANKACLOUD_MEMORY_PUBLIC_URL: http://ankacloud:8000
+      ANKACLOUD_MEMORY_TOKEN: ${ANKACLOUD_MEMORY_TOKEN:-ankacloud-local-memory-token}
+      ANKACLOUD_HOST: 0.0.0.0
+    volumes:
+      - ankacloud-data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  # The agent image sandboxes run from. Creating it is the whole job, so this
+  # container runs `true` and exits: `docker compose up` (and `docker compose
+  # build`) builds it, nothing keeps it running.
+  sandbox-image:
+    image: ghcr.io/tao12345666333/ankacloud-sandbox:1
+    build: deploy/docker
+    command: ["true"]
+    restart: "no"
+
+volumes:
+  ankacloud-data:

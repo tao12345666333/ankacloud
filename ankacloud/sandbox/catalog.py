@@ -263,8 +263,40 @@ GMI = ProviderKind(
     required=("api_key", "template"),
 )
 
+#: The agent image the Docker kind starts unless a project or the provider row
+#: names another one. Built from deploy/docker/Dockerfile and published on
+#: every release.
+DOCKER_IMAGE = "ghcr.io/tao12345666333/ankacloud-sandbox:1"
+
+DOCKER = ProviderKind(
+    kind="docker",
+    label="Local Docker",
+    # A local container can pause (the freezer keeps the process tree and its
+    # memory, so resume is instant), runs commands as root, takes per-command
+    # env vars, and its size is a create flag. No ``ports``: only the agent's
+    # own port is reachable from the control plane, and publishing another one
+    # means recreating the container. No ``resize``: a container has no expiry
+    # (the reconciler's idle pause/kill is its only bound).
+    capabilities=frozenset({"pause", "files", "fs_home", "shell_sudo", "exec_env",
+                            "sizing", "templates"}),
+    default_template=DOCKER_IMAGE,
+    settings=(
+        Setting("image", "Image", default=DOCKER_IMAGE,
+                help="Agent image for sandbox containers. It needs git and either `anka` or "
+                     "`uv`; an image with neither gets ankaloop installed on first start."),
+        Setting("network", "Docker network",
+                help="Network sandbox containers join. Empty uses the control plane's own "
+                     "network when it runs in a container (the compose stack), else Docker's "
+                     "default bridge."),
+        Setting("default", "Default provider", kind="bool", default="0", row_field="is_default",
+                help="Used for every sandbox whose project does not pick a provider."),
+    ),
+    # Nothing to authenticate: it talks to the local Docker daemon.
+    required=(),
+)
+
 #: The verified kinds a provider row can be based on.
-VERIFIED: dict[str, ProviderKind] = {k.kind: k for k in (E2B, LUXOR, RUNTA, GMI)}
+VERIFIED: dict[str, ProviderKind] = {k.kind: k for k in (E2B, LUXOR, RUNTA, GMI, DOCKER)}
 
 #: Prefix for user-declared kinds: ``custom:<base-kind>``. A row of such a kind
 #: runs the base kind's implementation but is never presented as verified.

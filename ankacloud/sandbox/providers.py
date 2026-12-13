@@ -36,6 +36,7 @@ from .catalog import (
     is_custom,
     kind_spec,
 )
+from .docker import DockerSandboxProvider
 from .e2b import E2BSandboxProvider
 from .gmi import GmiSandboxProvider
 from .runta import RuntaSandboxProvider
@@ -57,6 +58,7 @@ _LEGACY_ENV_KEYS = {"luxor": "TENKI_API_KEY"}
 # its base kind's implementation; the catalog only changes how it is presented.
 _KIND_CLASSES = {
     "e2b": E2BSandboxProvider,
+    "docker": DockerSandboxProvider,
     "luxor": LuxorSandboxProvider,
     "runta": RuntaSandboxProvider,
     "gmi": GmiSandboxProvider,
@@ -414,10 +416,13 @@ class SandboxProviderService:
         except UnknownKind as exc:
             raise SandboxProviderError(400, str(exc)) from None
         settings = _clean_settings(kind, body.get("settings") or {}, (row or {}).get("settings"))
-        if not settings.get("api_key"):
-            settings["api_key"] = self._env_key(base_kind(kind))
-        if not settings.get("api_key"):
-            raise SandboxProviderError(400, "an API key is required")
+        # Only a kind that authenticates with a key needs one: Docker talks to
+        # the local daemon, so its catalog entry requires nothing.
+        if "api_key" in kind_spec(kind).required:
+            if not settings.get("api_key"):
+                settings["api_key"] = self._env_key(base_kind(kind))
+            if not settings.get("api_key"):
+                raise SandboxProviderError(400, "an API key is required")
         return _KIND_CLASSES[base_kind(kind)](settings)
 
     def size_default(self, provider: dict | None) -> tuple[int, int]:
@@ -444,7 +449,8 @@ class SandboxProviderService:
         Every stored row, plus the environment-derived E2B provider when it
         has a key, deduplicated by API key: two rows (a custom variant and
         its base) pointing at the same account would otherwise list — and
-        terminate — the same sandboxes twice.
+        terminate — the same sandboxes twice. A kind without a key (Docker)
+        is keyed by kind instead: every such row drives the same local daemon.
         """
         providers: list[SandboxProvider] = []
         seen: set[str] = set()
@@ -452,11 +458,19 @@ class SandboxProviderService:
         if not rows and self.config.e2b_api_key:
             rows = [{"kind": "e2b", "settings": {"api_key": self.config.e2b_api_key}}]
         for row in rows:
+            kind = row.get("kind", "")
             settings = row.get("settings") or {}
-            key = (settings.get("api_key") or "").strip() or self._env_key(base_kind(row.get("kind", "")))
-            if not key or key in seen:
+            key = (settings.get("api_key") or "").strip() or self._env_key(base_kind(kind))
+            try:
+                spec = kind_spec(kind)
+            except UnknownKind:
                 continue
-            seen.add(key)
+            if "api_key" in spec.required and not key:
+                continue
+            identity = key or f"{base_kind(kind)}:"
+            if identity in seen:
+                continue
+            seen.add(identity)
             try:
                 providers.append(build_provider({**row, "settings": {**settings, "api_key": key}}))
             except UnknownKind:
@@ -464,21 +478,26 @@ class SandboxProviderService:
         return providers
 
     def available(self) -> bool:
-        """Whether any provider has a key (the reconciler is pointless without).
+        """Whether any provider can actually create a sandbox.
 
         A stored provider's key falls back to its kind's environment variable
         (a ``settings.api_key`` of "" means "use the env"), and a stored
-        E2B provider to ``E2B_API_KEY``.
+        E2B provider to ``E2B_API_KEY``. A kind that needs no key at all
+        (Docker) always counts: the reconciler has to maintain its sandboxes.
         """
         if self.config.e2b_api_key:
             return True
         for row in self.list():
+            kind = row.get("kind", "")
             settings = row.get("settings") or {}
             key = (settings.get("api_key") or "").strip()
-            if key:
+            if key or self._env_key(kind):
                 return True
-            if self._env_key(row.get("kind", "")):
-                return True
+            try:
+                if not kind_spec(kind).required:
+                    return True
+            except UnknownKind:
+                continue
         return False
 
 

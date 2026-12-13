@@ -189,6 +189,37 @@ async def test_run_forever_keeps_ticking(config, store):
     assert store.get_thread("t-idle")["sandbox_state"] == "paused"
 
 
+async def test_a_provider_added_after_startup_is_picked_up(config, store):
+    """A UI-only install has no provider row at boot.
+
+    Ending the loop when the check first fails left such an install with no
+    reconciler until a restart: idle sandboxes never paused and the orphan
+    sweep never ran. The loop must keep waiting for the first provider.
+    """
+
+    class LateProviders:
+        available_flag = False
+
+        def available(self):
+            return self.available_flag
+
+    r = make_reconciler(config, store)
+    late = LateProviders()
+    r.runner.providers = late
+    r.interval = 0.05
+    seed(store, "t-idle", sandbox_state="running", age_s=11 * 60)
+
+    task = asyncio.create_task(r.run_forever())
+    await asyncio.sleep(0.12)
+    assert store.get_thread("t-idle")["sandbox_state"] == "running"
+
+    late.available_flag = True
+    await asyncio.sleep(0.15)
+    task.cancel()
+
+    assert store.get_thread("t-idle")["sandbox_state"] == "paused"
+
+
 async def test_timeout_extension_failure_never_kills_a_live_sandbox(config, store):
     """Regression: a failed set_timeout let the sandbox's own 600s TTL reap it.
 

@@ -71,13 +71,14 @@ def test_resolve_project_then_default_then_env(store, config):
 
 def test_catalog_is_the_single_source_for_capabilities():
     kinds = {k.kind for k in VERIFIED.values()}
-    assert kinds == {"e2b", "luxor", "runta", "gmi"}
+    assert kinds == {"e2b", "luxor", "runta", "gmi", "docker"}
     assert kind_spec("e2b").capabilities
     # Every verified kind asks only for its API key up front — except GMI,
-    # which has no base-image launch and therefore needs a template too.
+    # which has no base-image launch and therefore needs a template too, and
+    # Docker, which talks to the local daemon and needs no credential at all.
     for spec in VERIFIED.values():
         assert spec.verified is True
-        expected = ("api_key", "template") if spec.kind == "gmi" else ("api_key",)
+        expected = {"gmi": ("api_key", "template"), "docker": ()}.get(spec.kind, ("api_key",))
         assert spec.required == expected
 
 
@@ -108,7 +109,7 @@ def test_custom_provider_is_unverified_and_runs_its_base_kind(store, config):
 def test_custom_provider_needs_a_known_base_kind(store, config):
     svc = SandboxProviderService(store, config)
     with pytest.raises(Exception) as exc:
-        svc.create({"name": "x", "kind": "docker", "custom": True})
+        svc.create({"name": "x", "kind": "nomad", "custom": True})
     assert "based on" in str(exc.value)
 
 
@@ -217,13 +218,16 @@ def test_web_routes_serve_the_catalog_and_a_custom_provider(tmp_path, monkeypatc
     client = TestClient(app)
 
     kinds = client.get("/api/sandbox-providers/catalog").json()["kinds"]
-    assert {k["kind"] for k in kinds} == {"e2b", "luxor", "runta", "gmi"}
+    assert {k["kind"] for k in kinds} == {"e2b", "luxor", "runta", "gmi", "docker"}
     assert all(k["verified"] for k in kinds)
-    assert all(k["required"] == ["api_key"] for k in kinds if k["kind"] != "gmi")
+    assert all(k["required"] == ["api_key"] for k in kinds if k["kind"] not in ("gmi", "docker"))
     assert next(k for k in kinds if k["kind"] == "gmi")["required"] == ["api_key", "template"]
+    # Docker asks for nothing: its catalog entry is the "try it without an
+    # account" path, and its form only has an image and a network.
+    assert next(k for k in kinds if k["kind"] == "docker")["required"] == []
 
     assert {k["kind"]: k["customizable"] for k in kinds} == {
-        "e2b": True, "luxor": False, "runta": False, "gmi": False}
+        "e2b": True, "luxor": False, "runta": False, "gmi": False, "docker": False}
 
     created = client.post("/api/sandbox-providers", json={
         "name": "mine", "kind": "e2b", "custom": True,
