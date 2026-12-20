@@ -2091,7 +2091,7 @@ async function renderSandboxSettings(pane, meta) {
       "<strong>No sandbox providers yet.</strong><br>" +
       "Sandboxes run on the E2B settings in the control-plane env by default. " +
       "Add a provider to switch runtimes — Docker runs them on this machine with no account at all; " +
-      "Luxor, Runta, GMI Cloud, InstaBox and a self-hosted E2B also work."));
+      "Luxor, Runta, GMI Cloud, InstaBox, Tensorlake and a self-hosted E2B also work."));
   }
   for (const v of providers) {
     const spec = def(v.kind);
@@ -2528,7 +2528,7 @@ async function openProjectEditor(pane, p) {
   const field = (label, ...nodes) => h("div", { class: "field" }, h("label", { text: label }), ...nodes);
 
   // Machine size is a create-time choice only where the provider has the
-  // ``sizing`` capability (Luxor, Runta, InstaBox, Docker). E2B and GMI fix
+  // ``sizing`` capability (Luxor, Runta, InstaBox, Tensorlake, Docker). E2B and GMI fix
   // it when the template is built, so there it is shown read-only instead of
   // being editable.
   const runtimeSpec = (kind) => (state.sandboxCatalog || []).find((k) => k.kind === kind);

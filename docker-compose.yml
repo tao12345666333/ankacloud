@@ -9,7 +9,7 @@
 # endpoint. Sandboxes are created through the host's Docker daemon, which is
 # why its socket is mounted below: that is root on this machine. This stack is
 # for local development and single-user self-hosting, not for untrusted code —
-# use E2B, Luxor, Runta, GMI Cloud or InstaBox when the agent must be isolated.
+# use E2B, Luxor, Runta, GMI Cloud, InstaBox or Tensorlake when the agent must be isolated.
 
 services:
   ankacloud:

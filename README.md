@@ -79,7 +79,7 @@ docker run -d --name ankacloud --restart unless-stopped \
 Open <http://127.0.0.1:8000>, then add two things in **Settings**:
 
 1. **Sandbox** → a provider and its API key (E2B by default; Luxor, Runta, GMI Cloud,
-   InstaBox and a self-hosted E2B also work, and Docker needs no key).
+   InstaBox, Tensorlake and a self-hosted E2B also work, and Docker needs no key).
 2. **Model providers** → any OpenAI-compatible endpoint (OpenRouter, a gateway, your own vLLM) and
    the models you want.
 

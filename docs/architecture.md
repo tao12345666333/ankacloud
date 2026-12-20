@@ -109,8 +109,8 @@ network rules gets project secrets as environment variables instead. The catalog
 `ankacloud/sandbox/catalog.py` and drives both the runner and the Web UI form.
 
 Verified today: **E2B** (cloud and self-hosted), **Luxor**, **Runta**, **GMI Cloud**,
-**InstaBox**, and **Docker** — one local container per thread, the zero-account way to try the
-project. A self-hosted E2B is declared as a custom provider and is presented as unverified,
+**InstaBox**, **Tensorlake**, and **Docker** — one local container per thread, the zero-account
+way to try the project. A self-hosted E2B is declared as a custom provider and is presented as unverified,
 because that exact deployment has not been exercised here.
 
 GMI differs from the others in one way worth knowing before wiring it: a sandbox is launched from a
@@ -130,6 +130,18 @@ backstop for a lost control-plane row. Port URLs come from the publish call
 account allows one machine at a time (and one running); a paused machine keeps that slot, so a
 second thread's create fails with `429 quota_exceeded` until the first machine is deleted or the
 plan is upgraded.
+
+Tensorlake runs one cloud-hypervisor microVM per thread and keeps memory, filesystem and
+running processes across suspend/resume, so it declares `pause`; its examples are created as
+**named** sandboxes, the only kind that can suspend. Its login user `tl-user` has home
+`/home/tl-user`, so the adapter creates `/home/user` (owned by that user) and pins
+`HOME`/`XDG_CONFIG_HOME` there for every command. Commands run over the sandbox management host's
+`/api/v1/processes/run` SSE stream; files use `/api/v1/files`. The agent port 8080 is exposed as a
+public user port (Tensorlake's proxy auth header is `Authorization`, which would collide with
+`anka serve`'s own bearer key; the agent API still requires its `ANKA_API_KEY`). `timeout_secs` is
+an idle threshold and cannot be patched after create, so `set_timeout()` keeps a running turn's
+sandbox awake with a proxied management call. On the Free plan only one sandbox can be running at
+a time (suspended ones do not count) and each sandbox is limited to 1 vCPU / 1 GB.
 
 Docker is a local runtime, not an isolation boundary: containers share the host kernel and its
 Docker daemon. It publishes only the agent port, so `/portal/` preview URLs are unavailable, and it
@@ -159,7 +171,7 @@ ankacloud/
   reconciler.py pause / extend / recreate / archive / orphan sweep
   store.py      SQLite: threads, events, providers, settings
   events.py     event bus + SSE fan-out
-  sandbox/      provider catalogue + E2B / Docker / Luxor / Runta / GMI / InstaBox, lifecycle settings
+  sandbox/      provider catalogue + E2B / Docker / Luxor / Runta / GMI / InstaBox / Tensorlake, lifecycle settings
   memory/       memory API, profile push, dreamer
   home/         the resident home agent and its tools
   channels/     Telegram channel, completion notifications
