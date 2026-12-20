@@ -71,7 +71,7 @@ def test_resolve_project_then_default_then_env(store, config):
 
 def test_catalog_is_the_single_source_for_capabilities():
     kinds = {k.kind for k in VERIFIED.values()}
-    assert kinds == {"e2b", "luxor", "runta", "gmi", "docker"}
+    assert kinds == {"e2b", "luxor", "runta", "gmi", "instabox", "docker"}
     assert kind_spec("e2b").capabilities
     # Every verified kind asks only for its API key up front — except GMI,
     # which has no base-image launch and therefore needs a template too, and
@@ -113,9 +113,9 @@ def test_custom_provider_needs_a_known_base_kind(store, config):
     assert "based on" in str(exc.value)
 
 
-@pytest.mark.parametrize("kind", ["luxor", "runta", "gmi"])
+@pytest.mark.parametrize("kind", ["luxor", "runta", "gmi", "instabox"])
 def test_only_e2b_has_a_custom_variant(store, config, kind):
-    """Luxor, Runta and GMI have no compatible implementation to point at."""
+    """Luxor, Runta, GMI and InstaBox have no compatible implementation to point at."""
     svc = SandboxProviderService(store, config)
     assert kind_spec(kind).customizable is False
     with pytest.raises(Exception) as exc:
@@ -218,7 +218,7 @@ def test_web_routes_serve_the_catalog_and_a_custom_provider(tmp_path, monkeypatc
     client = TestClient(app)
 
     kinds = client.get("/api/sandbox-providers/catalog").json()["kinds"]
-    assert {k["kind"] for k in kinds} == {"e2b", "luxor", "runta", "gmi", "docker"}
+    assert {k["kind"] for k in kinds} == {"e2b", "luxor", "runta", "gmi", "instabox", "docker"}
     assert all(k["verified"] for k in kinds)
     assert all(k["required"] == ["api_key"] for k in kinds if k["kind"] not in ("gmi", "docker"))
     assert next(k for k in kinds if k["kind"] == "gmi")["required"] == ["api_key", "template"]
@@ -227,7 +227,8 @@ def test_web_routes_serve_the_catalog_and_a_custom_provider(tmp_path, monkeypatc
     assert next(k for k in kinds if k["kind"] == "docker")["required"] == []
 
     assert {k["kind"]: k["customizable"] for k in kinds} == {
-        "e2b": True, "luxor": False, "runta": False, "gmi": False, "docker": False}
+        "e2b": True, "luxor": False, "runta": False, "gmi": False,
+        "instabox": False, "docker": False}
 
     created = client.post("/api/sandbox-providers", json={
         "name": "mine", "kind": "e2b", "custom": True,

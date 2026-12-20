@@ -42,8 +42,8 @@ Two consequences worth knowing:
 
 | Where | What |
 | --- | --- |
-| Settings → **Sandbox** | Sandbox provider rows (E2B, Luxor, Runta, GMI Cloud, a self-hosted E2B, or a local **Docker** daemon): API key plus whatever that runtime needs (endpoint, template/image, default machine size), and which row is the default. GMI needs a **template** — it has no base-image launch — and its machine size comes from that template. Docker needs no credential. |
-| Settings → **Sandbox** → *Sandbox lifecycle & size* | Sandbox lifetime, pause-after-idle, kill-paused-after, default vCPU / RAM (the size applies only to providers that can size a sandbox per thread — Luxor, Runta and Docker; an E2B or GMI sandbox takes its size from its template's build) |
+| Settings → **Sandbox** | Sandbox provider rows (E2B, Luxor, Runta, GMI Cloud, InstaBox, a self-hosted E2B, or a local **Docker** daemon): API key plus whatever that runtime needs (endpoint, template/image, default machine size), and which row is the default. GMI needs a **template** — it has no base-image launch — and its machine size comes from that template. Docker needs no credential. |
+| Settings → **Sandbox** → *Sandbox lifecycle & size* | Sandbox lifetime, pause-after-idle, kill-paused-after, default vCPU / RAM (the size applies only to providers that can size a sandbox per thread — Luxor, Runta, InstaBox and Docker; an E2B or GMI sandbox takes its size from its template's build) |
 | Settings → **Model providers** | Any OpenAI-compatible endpoint (OpenRouter, a gateway, a local vLLM) or a native Anthropic/Gemini provider: api type, base URL, key, models with context/output limits and reasoning effort, which one is the global default |
 | Settings → **Projects** | Per repository: repo URL, default branch, sandbox provider, template, model provider, machine size (sizing providers only), shared env/secrets, sidebar colour |
 | Settings → **Skills** / **MCP servers** | File-backed skills and remote MCP servers |
@@ -64,7 +64,7 @@ deployments prefer to inject them.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `E2B_API_KEY` | empty | E2B API key. Used as the environment-derived E2B provider when no sandbox provider row is the default. |
-| `LUXOR_API_KEY` / `RUNTA_API_KEY` / `GMI_SANDBOX_API_KEY` | empty | Same fallback for a Luxor / Runta / GMI provider row whose key field is left empty (unattended installs). `TENKI_API_KEY` (the provider's former name) is still read when `LUXOR_API_KEY` is unset. `GMI_SANDBOX_API_KEY` is also the variable the GMI SDK itself reads. |
+| `LUXOR_API_KEY` / `RUNTA_API_KEY` / `GMI_SANDBOX_API_KEY` / `INSTABOX_API_KEY` | empty | Same fallback for a Luxor / Runta / GMI / InstaBox provider row whose key field is left empty (unattended installs). `TENKI_API_KEY` (the provider's former name) is still read when `LUXOR_API_KEY` is unset. `GMI_SANDBOX_API_KEY` is also the variable the GMI SDK itself reads. |
 | `OR_KEY` | empty | LLM key, used when no model provider row is the global default. |
 | `OR_URL` | empty | LLM base URL, e.g. `https://openrouter.ai/api/v1`. A bare host, an API root and a full `/chat/completions` URL all work. |
 | `OR_MODEL` | `gpt-5.5` | Model name, e.g. `openai/gpt-4o`, `anthropic/claude-sonnet-4`. |
@@ -153,7 +153,7 @@ Only needed when you are not configuring E2B as a provider row in the UI.
 The Docker provider runs each thread in a container on a local Docker daemon: an image, a network,
 and nothing to authenticate with. It is the zero-account way to try ankacloud, and it is **not** an
 isolation boundary — containers share this machine's kernel, and the daemon it talks to is root
-there. Use E2B, Luxor, Runta or GMI Cloud when the code being run is untrusted.
+there. Use E2B, Luxor, Runta, GMI Cloud or InstaBox when the code being run is untrusted.
 
 | Setting (Settings → Sandbox) | Default | Meaning |
 | --- | --- | --- |

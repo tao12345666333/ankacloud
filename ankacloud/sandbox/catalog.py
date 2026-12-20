@@ -12,7 +12,7 @@ Capabilities are provider-wide. A few are narrower on purpose and noted where
 they matter:
 
 - ``shell_sudo``: commands may run as root (E2B and GMI have root by default;
-  Luxor hands out an unprivileged user with passwordless sudo).
+  Luxor and InstaBox hand out an unprivileged user with passwordless sudo).
 - ``fs_home``: the files API can write the provider's home directory. Luxor's
   files API is rooted at ``/home/tenki``, so a runtime whose home is
   ``/home/user`` writes its files through a shell instead.
@@ -102,8 +102,8 @@ class ProviderKind:
 
     A custom provider is a user-declared variant of a verified kind. Only
     kinds with ``customizable`` set have one — E2B's API is the de facto
-    standard, so a self-hosted E2B exists; Luxor, Runta and GMI have no
-    compatible implementation. A custom provider may work exactly as the
+    standard, so a self-hosted E2B exists; Luxor, Runta, GMI and InstaBox
+    have no compatible implementation. A custom provider may work exactly as the
     kind it is based on, but it has not been tested here, so the UI says so
     and exposes every setting, including the endpoint (``endpoint``
     settings) a verified row keeps fixed.
@@ -263,6 +263,33 @@ GMI = ProviderKind(
     required=("api_key", "template"),
 )
 
+INSTABOX = ProviderKind(
+    kind="instabox",
+    label="InstaBox",
+    # Pause is suspend/resume: memory and processes are kept (verified: a
+    # background http.server and /proc/uptime survived) and a user-suspended
+    # machine must be resumed before exec. A machine pauses on idle too; the
+    # adapter renews an activity lease while a turn runs (``resize``).
+    capabilities=frozenset({"pause", "files", "fs_home", "ports", "shell_sudo",
+                            "exec_env", "resize", "sizing", "templates"}),
+    default_template="agent-browser",
+    settings=(
+        Setting("api_key", "API key", secret=True,
+                help="InstaBox API key (ibk_...). Empty falls back to INSTABOX_API_KEY."),
+        Setting("base_url", "API endpoint", default="https://api.instabox.sh", endpoint=True),
+        Setting("template", "Template",
+                help="InstaBox template id, e.g. agent-browser (the default), universal, "
+                     "minimal or ci. Append @version to pin one."),
+        Setting("vcpu", "Default vCPU", kind="int", default="4",
+                help="Used when a project does not set its own. Must be a size the workspace's "
+                     "plan offers: the free plan allows 4 vCPU / 8192 MB only."),
+        Setting("ram_mb", "Default RAM (MB)", kind="int", default="8192",
+                help="Used when a project does not set its own (same plan restriction as vCPU)."),
+        Setting("default", "Default provider", kind="bool", default="0", row_field="is_default",
+                help="Used for every sandbox whose project does not pick a provider."),
+    ),
+)
+
 #: The agent image the Docker kind starts unless a project or the provider row
 #: names another one. Built from deploy/docker/Dockerfile and published on
 #: every release.
@@ -296,7 +323,7 @@ DOCKER = ProviderKind(
 )
 
 #: The verified kinds a provider row can be based on.
-VERIFIED: dict[str, ProviderKind] = {k.kind: k for k in (E2B, LUXOR, RUNTA, GMI, DOCKER)}
+VERIFIED: dict[str, ProviderKind] = {k.kind: k for k in (E2B, LUXOR, RUNTA, GMI, INSTABOX, DOCKER)}
 
 #: Prefix for user-declared kinds: ``custom:<base-kind>``. A row of such a kind
 #: runs the base kind's implementation but is never presented as verified.

@@ -39,6 +39,7 @@ from .catalog import (
 from .docker import DockerSandboxProvider
 from .e2b import E2BSandboxProvider
 from .gmi import GmiSandboxProvider
+from .instabox import InstaboxSandboxProvider
 from .runta import RuntaSandboxProvider
 from .settings import SandboxSettings
 from .luxor import LuxorSandboxProvider
@@ -47,7 +48,7 @@ logger = logging.getLogger(__name__)
 
 #: The environment variable each kind's key falls back to.
 _ENV_KEYS = {"e2b": "E2B_API_KEY", "luxor": "LUXOR_API_KEY", "runta": "RUNTA_API_KEY",
-             "gmi": "GMI_SANDBOX_API_KEY"}
+             "gmi": "GMI_SANDBOX_API_KEY", "instabox": "INSTABOX_API_KEY"}
 
 #: Names an older control plane read for the same key. Still honoured, after
 #: the current one, so an unattended install that was configured before the
@@ -62,6 +63,7 @@ _KIND_CLASSES = {
     "luxor": LuxorSandboxProvider,
     "runta": RuntaSandboxProvider,
     "gmi": GmiSandboxProvider,
+    "instabox": InstaboxSandboxProvider,
 }
 
 
@@ -429,6 +431,9 @@ class SandboxProviderService:
         """(vcpu, ram_mb) when a project sets neither: the provider's, else the
         sandbox settings (SANDBOX_VCPU / SANDBOX_RAM_MB)."""
         provider_settings = (provider or {}).get("settings") or {}
+        if not provider_settings and (provider or {}).get("id"):
+            row = self.store.get_sandbox_provider(provider["id"]) or {}
+            provider_settings = row.get("settings") or {}
         sizes = []
         for key, fallback in (("vcpu", self.settings.vcpu), ("ram_mb", self.settings.ram_mb)):
             try:
