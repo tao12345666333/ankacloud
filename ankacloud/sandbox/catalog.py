@@ -269,7 +269,9 @@ INSTABOX = ProviderKind(
     # Pause is suspend/resume: memory and processes are kept (verified: a
     # background http.server and /proc/uptime survived) and a user-suspended
     # machine must be resumed before exec. A machine pauses on idle too; the
-    # adapter renews an activity lease while a turn runs (``resize``).
+    # adapter renews an activity lease while a turn runs (``resize``). The
+    # free plan allows only one machine per account (paused ones count too),
+    # so a second thread's create is refused with 429 quota_exceeded.
     capabilities=frozenset({"pause", "files", "fs_home", "ports", "shell_sudo",
                             "exec_env", "resize", "sizing", "templates"}),
     default_template="agent-browser",

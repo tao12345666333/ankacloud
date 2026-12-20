@@ -148,6 +148,28 @@ Only needed when you are not configuring E2B as a provider row in the UI.
 | `E2B_TEMPLATE` | empty | Template name; its build fixes the machine size (`deploy/template/build.py`) |
 | `E2B_USE_CUSTOM_TEMPLATE` | `0` | `1` only when the template's start command already runs `anka serve`. Note that a start command does not receive the sandbox envs (including its `ANKA_API_KEY`), so such a server comes up unauthenticated — prefer `0`. |
 
+### InstaBox specifics
+
+An InstaBox machine is a Firecracker microVM; its provider row holds the API key, an optional
+template and the default machine size. The account plan enforces limits before the control plane
+can create a sandbox:
+
+- **Free plan: 1 machine total, 1 running at once, 4 vCPU / 8 GiB only.** A suspended (paused)
+  machine still counts toward the 1-machine limit, so a second thread fails at sandbox creation
+  with HTTP `429 quota_exceeded` — `sandbox limit reached (1 of 1)` — which InstaBox marks
+  `retryable: false`. Archive/delete the existing thread (or upgrade the plan) before starting
+  another thread on that account.
+- The provider's **Test** button reports the machine count from `GET /v1/usage`. When a thread
+  fails while starting its sandbox, check the InstaBox side first:
+  `curl -H "X-API-Key: $INSTABOX_API_KEY" https://api.instabox.sh/v1/usage` for the limits and
+  machine count, and `GET /v1/machines` for each machine's state (`running`, `suspended`,
+  `stopped`). Delete stale machines with `instabox rm <id>` (or `DELETE /v1/machines/<id>` with
+  `X-Confirm-Delete: <id>`), then retry the thread.
+- Paid plans raise the limits (for example Pro allows 500 machines, 100 running at once); the
+  provider still sets a one-day `deleteAfterSeconds` backstop on each machine. Idle threads are
+  parked (or killed) by the reconciler, but archiving a finished thread is what frees its
+  machine slot.
+
 ### Local Docker specifics
 
 The Docker provider runs each thread in a container on a local Docker daemon: an image, a network,

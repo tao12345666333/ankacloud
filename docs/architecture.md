@@ -126,7 +126,10 @@ creates `/home/user` (owned by the guest user) and pins `HOME`/`XDG_CONFIG_HOME`
 command. A machine auto-pauses after 30 idle minutes; while a turn runs the adapter renews an
 activity lease so a silent model call does not park it, and a one-day `deleteAfterSeconds` is the
 backstop for a lost control-plane row. Port URLs come from the publish call
-(`https://<port>-<id>.instabox.tech`) and stay stable across suspend/resume.
+(`https://<port>-<id>.instabox.tech`) and stay stable across suspend/resume. On the free plan the
+account allows one machine at a time (and one running); a paused machine keeps that slot, so a
+second thread's create fails with `429 quota_exceeded` until the first machine is deleted or the
+plan is upgraded.
 
 Docker is a local runtime, not an isolation boundary: containers share the host kernel and its
 Docker daemon. It publishes only the agent port, so `/portal/` preview URLs are unavailable, and it
