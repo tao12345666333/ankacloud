@@ -108,10 +108,10 @@ cannot pause still works (its idle sandboxes are killed and recreated), and one 
 network rules gets project secrets as environment variables instead. The catalogue lives in
 `ankacloud/sandbox/catalog.py` and drives both the runner and the Web UI form.
 
-Verified today: **E2B** (cloud and self-hosted), **Luxor**, **Runta**, **GMI Cloud**, and
-**Docker** — one local container per thread, the zero-account way to try the project. A self-hosted
-E2B is declared as a custom provider and is presented as unverified, because that exact
-deployment has not been exercised here.
+Verified today: **E2B** (cloud and self-hosted), **Luxor**, **Runta**, **GMI Cloud**,
+**InstaBox**, and **Docker** — one local container per thread, the zero-account way to try the
+project. A self-hosted E2B is declared as a custom provider and is presented as unverified,
+because that exact deployment has not been exercised here.
 
 GMI differs from the others in one way worth knowing before wiring it: a sandbox is launched from a
 **template** (there is no base-image start) and the machine size is fixed by that template's
@@ -119,6 +119,17 @@ product — a launch-time product override is rejected, so the provider declares
 capability and a project's vCPU/RAM do not apply. Commands run as root with the data plane's own
 `HOME` (`/workspace`); the adapter pins `HOME=/home/user` and creates that directory at create time,
 because the agent layout (`.config/ankaloop`, the repo checkout, the git identity) assumes it.
+
+InstaBox runs one Firecracker microVM per thread and keeps memory and processes across
+suspend/resume, so it declares `pause`; its login user's home is `/data/home`, so the adapter
+creates `/home/user` (owned by the guest user) and pins `HOME`/`XDG_CONFIG_HOME` there for every
+command. A machine auto-pauses after 30 idle minutes; while a turn runs the adapter renews an
+activity lease so a silent model call does not park it, and a one-day `deleteAfterSeconds` is the
+backstop for a lost control-plane row. Port URLs come from the publish call
+(`https://<port>-<id>.instabox.tech`) and stay stable across suspend/resume. On the free plan the
+account allows one machine at a time (and one running); a paused machine keeps that slot, so a
+second thread's create fails with `429 quota_exceeded` until the first machine is deleted or the
+plan is upgraded.
 
 Docker is a local runtime, not an isolation boundary: containers share the host kernel and its
 Docker daemon. It publishes only the agent port, so `/portal/` preview URLs are unavailable, and it
@@ -148,7 +159,7 @@ ankacloud/
   reconciler.py pause / extend / recreate / archive / orphan sweep
   store.py      SQLite: threads, events, providers, settings
   events.py     event bus + SSE fan-out
-  sandbox/      provider catalogue + E2B / Docker / Luxor / Runta / GMI, lifecycle settings
+  sandbox/      provider catalogue + E2B / Docker / Luxor / Runta / GMI / InstaBox, lifecycle settings
   memory/       memory API, profile push, dreamer
   home/         the resident home agent and its tools
   channels/     Telegram channel, completion notifications

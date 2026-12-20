@@ -42,8 +42,8 @@ Two consequences worth knowing:
 
 | Where | What |
 | --- | --- |
-| Settings → **Sandbox** | Sandbox provider rows (E2B, Luxor, Runta, GMI Cloud, a self-hosted E2B, or a local **Docker** daemon): API key plus whatever that runtime needs (endpoint, template/image, default machine size), and which row is the default. GMI needs a **template** — it has no base-image launch — and its machine size comes from that template. Docker needs no credential. |
-| Settings → **Sandbox** → *Sandbox lifecycle & size* | Sandbox lifetime, pause-after-idle, kill-paused-after, default vCPU / RAM (the size applies only to providers that can size a sandbox per thread — Luxor, Runta and Docker; an E2B or GMI sandbox takes its size from its template's build) |
+| Settings → **Sandbox** | Sandbox provider rows (E2B, Luxor, Runta, GMI Cloud, InstaBox, a self-hosted E2B, or a local **Docker** daemon): API key plus whatever that runtime needs (endpoint, template/image, default machine size), and which row is the default. GMI needs a **template** — it has no base-image launch — and its machine size comes from that template. Docker needs no credential. |
+| Settings → **Sandbox** → *Sandbox lifecycle & size* | Sandbox lifetime, pause-after-idle, kill-paused-after, default vCPU / RAM (the size applies only to providers that can size a sandbox per thread — Luxor, Runta, InstaBox and Docker; an E2B or GMI sandbox takes its size from its template's build) |
 | Settings → **Model providers** | Any OpenAI-compatible endpoint (OpenRouter, a gateway, a local vLLM) or a native Anthropic/Gemini provider: api type, base URL, key, models with context/output limits and reasoning effort, which one is the global default |
 | Settings → **Projects** | Per repository: repo URL, default branch, sandbox provider, template, model provider, machine size (sizing providers only), shared env/secrets, sidebar colour |
 | Settings → **Skills** / **MCP servers** | File-backed skills and remote MCP servers |
@@ -64,7 +64,7 @@ deployments prefer to inject them.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `E2B_API_KEY` | empty | E2B API key. Used as the environment-derived E2B provider when no sandbox provider row is the default. |
-| `LUXOR_API_KEY` / `RUNTA_API_KEY` / `GMI_SANDBOX_API_KEY` | empty | Same fallback for a Luxor / Runta / GMI provider row whose key field is left empty (unattended installs). `TENKI_API_KEY` (the provider's former name) is still read when `LUXOR_API_KEY` is unset. `GMI_SANDBOX_API_KEY` is also the variable the GMI SDK itself reads. |
+| `LUXOR_API_KEY` / `RUNTA_API_KEY` / `GMI_SANDBOX_API_KEY` / `INSTABOX_API_KEY` | empty | Same fallback for a Luxor / Runta / GMI / InstaBox provider row whose key field is left empty (unattended installs). `TENKI_API_KEY` (the provider's former name) is still read when `LUXOR_API_KEY` is unset. `GMI_SANDBOX_API_KEY` is also the variable the GMI SDK itself reads. |
 | `OR_KEY` | empty | LLM key, used when no model provider row is the global default. |
 | `OR_URL` | empty | LLM base URL, e.g. `https://openrouter.ai/api/v1`. A bare host, an API root and a full `/chat/completions` URL all work. |
 | `OR_MODEL` | `gpt-5.5` | Model name, e.g. `openai/gpt-4o`, `anthropic/claude-sonnet-4`. |
@@ -148,12 +148,34 @@ Only needed when you are not configuring E2B as a provider row in the UI.
 | `E2B_TEMPLATE` | empty | Template name; its build fixes the machine size (`deploy/template/build.py`) |
 | `E2B_USE_CUSTOM_TEMPLATE` | `0` | `1` only when the template's start command already runs `anka serve`. Note that a start command does not receive the sandbox envs (including its `ANKA_API_KEY`), so such a server comes up unauthenticated — prefer `0`. |
 
+### InstaBox specifics
+
+An InstaBox machine is a Firecracker microVM; its provider row holds the API key, an optional
+template and the default machine size. The account plan enforces limits before the control plane
+can create a sandbox:
+
+- **Free plan: 1 machine total, 1 running at once, 4 vCPU / 8 GiB only.** A suspended (paused)
+  machine still counts toward the 1-machine limit, so a second thread fails at sandbox creation
+  with HTTP `429 quota_exceeded` — `sandbox limit reached (1 of 1)` — which InstaBox marks
+  `retryable: false`. Archive/delete the existing thread (or upgrade the plan) before starting
+  another thread on that account.
+- The provider's **Test** button reports the machine count from `GET /v1/usage`. When a thread
+  fails while starting its sandbox, check the InstaBox side first:
+  `curl -H "X-API-Key: $INSTABOX_API_KEY" https://api.instabox.sh/v1/usage` for the limits and
+  machine count, and `GET /v1/machines` for each machine's state (`running`, `suspended`,
+  `stopped`). Delete stale machines with `instabox rm <id>` (or `DELETE /v1/machines/<id>` with
+  `X-Confirm-Delete: <id>`), then retry the thread.
+- Paid plans raise the limits (for example Pro allows 500 machines, 100 running at once); the
+  provider still sets a one-day `deleteAfterSeconds` backstop on each machine. Idle threads are
+  parked (or killed) by the reconciler, but archiving a finished thread is what frees its
+  machine slot.
+
 ### Local Docker specifics
 
 The Docker provider runs each thread in a container on a local Docker daemon: an image, a network,
 and nothing to authenticate with. It is the zero-account way to try ankacloud, and it is **not** an
 isolation boundary — containers share this machine's kernel, and the daemon it talks to is root
-there. Use E2B, Luxor, Runta or GMI Cloud when the code being run is untrusted.
+there. Use E2B, Luxor, Runta, GMI Cloud or InstaBox when the code being run is untrusted.
 
 | Setting (Settings → Sandbox) | Default | Meaning |
 | --- | --- | --- |
