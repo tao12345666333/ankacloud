@@ -12,7 +12,8 @@ Capabilities are provider-wide. A few are narrower on purpose and noted where
 they matter:
 
 - ``shell_sudo``: commands may run as root (E2B and GMI have root by default;
-  Luxor and InstaBox hand out an unprivileged user with passwordless sudo).
+  Luxor, InstaBox and Tensorlake hand out an unprivileged user with
+  passwordless sudo).
 - ``fs_home``: the files API can write the provider's home directory. Luxor's
   files API is rooted at ``/home/tenki``, so a runtime whose home is
   ``/home/user`` writes its files through a shell instead.
@@ -102,9 +103,9 @@ class ProviderKind:
 
     A custom provider is a user-declared variant of a verified kind. Only
     kinds with ``customizable`` set have one — E2B's API is the de facto
-    standard, so a self-hosted E2B exists; Luxor, Runta, GMI and InstaBox
-    have no compatible implementation. A custom provider may work exactly as the
-    kind it is based on, but it has not been tested here, so the UI says so
+    standard, so a self-hosted E2B exists; Luxor, Runta, GMI, InstaBox and
+    Tensorlake have no compatible implementation. A custom provider may work
+    exactly as the kind it is based on, but it has not been tested here, so the UI says so
     and exposes every setting, including the endpoint (``endpoint``
     settings) a verified row keeps fixed.
     """
@@ -292,6 +293,36 @@ INSTABOX = ProviderKind(
     ),
 )
 
+TENSORLAKE = ProviderKind(
+    kind="tensorlake",
+    label="Tensorlake",
+    # Pause is suspend/resume on a named sandbox: memory, filesystem and
+    # running processes survive (verified: a background http.server kept
+    # serving after suspend/resume). ``timeout_secs`` is an idle threshold, so
+    # the adapter keeps the sandbox awake with a proxied call while a turn
+    # runs (``resize``). The Free plan allows 1 running sandbox at a time and
+    # 1 vCPU / 1 GB; concurrent sandboxes is what the plan limits, not total.
+    capabilities=frozenset({"pause", "files", "fs_home", "ports", "shell_sudo",
+                            "exec_env", "resize", "sizing", "templates"}),
+    default_template="",
+    settings=(
+        Setting("api_key", "API key", secret=True,
+                help="Tensorlake API key (tl_apiKey_...). Empty falls back to TENSORLAKE_API_KEY."),
+        Setting("base_url", "API endpoint", default="https://api.tensorlake.ai", endpoint=True),
+        Setting("image", "Image",
+                help="Tensorlake sandbox image name. Empty uses the platform's default "
+                     "managed image (currently tensorlake/ubuntu-minimal)."),
+        Setting("vcpu", "Default vCPU", kind="int", default="1",
+                help="Used when a project does not set its own. The Free plan allows 1 vCPU / "
+                     "1 GB per sandbox."),
+        Setting("ram_mb", "Default RAM (MB)", kind="int", default="1024",
+                help="Used when a project does not set its own (1-8 GB per vCPU; the Free plan "
+                     "allows 1 vCPU / 1 GB)."),
+        Setting("default", "Default provider", kind="bool", default="0", row_field="is_default",
+                help="Used for every sandbox whose project does not pick a provider."),
+    ),
+)
+
 #: The agent image the Docker kind starts unless a project or the provider row
 #: names another one. Built from deploy/docker/Dockerfile and published on
 #: every release.
@@ -325,7 +356,9 @@ DOCKER = ProviderKind(
 )
 
 #: The verified kinds a provider row can be based on.
-VERIFIED: dict[str, ProviderKind] = {k.kind: k for k in (E2B, LUXOR, RUNTA, GMI, INSTABOX, DOCKER)}
+VERIFIED: dict[str, ProviderKind] = {
+    k.kind: k for k in (E2B, LUXOR, RUNTA, GMI, INSTABOX, TENSORLAKE, DOCKER)
+}
 
 #: Prefix for user-declared kinds: ``custom:<base-kind>``. A row of such a kind
 #: runs the base kind's implementation but is never presented as verified.

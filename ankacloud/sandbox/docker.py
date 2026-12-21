@@ -21,8 +21,8 @@ control plane has to reach ``anka serve``:
   ``ANKACLOUD_MEMORY_PUBLIC_URL`` sandboxes can reach.
 
 This is a local-development runtime: containers share the host kernel and the
-Docker socket is root on that host. Use E2B, Luxor, Runta, GMI Cloud or InstaBox when the
-code being run is untrusted.
+Docker socket is root on that host. Use E2B, Luxor, Runta, GMI Cloud, InstaBox or Tensorlake
+when the code being run is untrusted.
 """
 
 import asyncio
