@@ -56,10 +56,11 @@ def _install(monkeypatch, fake: FakeInstabox) -> FakeInstabox:
     return fake
 
 
-def _machine(machine_id="m_abc", *, state="running", created_at=None, template="agent-browser"):
+def _machine(machine_id="m_abc", *, state="running", created_at=None, template="agent-browser",
+             name="ankacloud-test"):
     return {
         "id": machine_id,
-        "name": "ankacloud-test",
+        "name": name,
         "state": state,
         "template": {"id": template, "version": "2026-12-17.t48ed459b"},
         "guestUser": "user",
@@ -135,6 +136,7 @@ async def test_instabox_create_posts_env_and_starts_the_runtime(monkeypatch):
     body = create["json"]
     assert create["headers"]["Idempotency-Key"]
     assert create["api_key"] == "ibk_x"
+    assert body["name"].startswith("ankacloud-")
     assert body["templateId"] == "universal"
     assert body["templateVersion"] == "2026-12-17"
     assert body["vcpus"] == 4 and body["memMiB"] == 8192
@@ -326,6 +328,9 @@ async def test_instabox_list_unreferenced_paginates_and_skips_young_machines(mon
             _machine("m_old", created_at=old),
             _machine("m_young", created_at=young),
             _machine("m_deleting", state="deleting", created_at=old),
+            # the user's own machine must never be swept
+            _machine("m_user", name="dev-box", created_at=old),
+            _machine("m_noname", name="", created_at=old),
         ], "nextCursor": "page-2"})
 
     fake = FakeInstabox().on("GET", "/v1/machines", list_machines)
@@ -335,3 +340,24 @@ async def test_instabox_list_unreferenced_paginates_and_skips_young_machines(mon
     orphans = await provider.list_unreferenced({"m_ref"}, min_age=900)
     assert orphans == ["m_old", "m_old2"]
     assert fake.find("GET", "/v1/machines")[0]["params"]["limit"] == 100
+
+
+async def test_instabox_list_unreferenced_skips_foreign_names_and_repeated_cursor(monkeypatch):
+    now = time.time()
+    old = datetime.fromtimestamp(now - 1000, timezone.utc).isoformat()
+    machines = [
+        _machine("m_old", created_at=old),
+        _machine("m_dup", name="ankacloud-dup", created_at=old),
+        _machine("m_user", name="my-devbox", created_at=old),
+        _machine("m_similar", name="not-ankacloud-x", created_at=old),
+    ]
+
+    def list_machines(call):
+        return _response({"machines": machines, "nextCursor": "same-page"})
+
+    fake = FakeInstabox().on("GET", "/v1/machines", list_machines)
+    _install(monkeypatch, fake)
+    provider = InstaboxSandboxProvider({"api_key": "k", "base_url": "https://api.instabox.sh"})
+
+    assert await provider.list_unreferenced(set(), min_age=900) == ["m_old", "m_dup"]
+    assert len(fake.find("GET", "/v1/machines")) == 2
