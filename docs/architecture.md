@@ -129,7 +129,8 @@ backstop for a lost control-plane row. Port URLs come from the publish call
 (`https://<port>-<id>.instabox.tech`) and stay stable across suspend/resume. On the free plan the
 account allows one machine at a time (and one running); a paused machine keeps that slot, so a
 second thread's create fails with `429 quota_exceeded` until the first machine is deleted or the
-plan is upgraded.
+plan is upgraded. The orphan sweep only considers machines named `ankacloud-*`, leaving the user's
+own InstaBox machines alone.
 
 Tensorlake runs one cloud-hypervisor microVM per thread and keeps memory, filesystem and
 running processes across suspend/resume, so it declares `pause`; its examples are created as

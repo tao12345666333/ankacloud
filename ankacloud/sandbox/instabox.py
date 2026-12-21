@@ -28,6 +28,8 @@ the live API (free plan, template ``agent-browser``):
   sets ``deleteAfterSeconds`` to one day as a backstop for a lost control-plane
   row, and ``set_timeout()`` renews an activity lease so an idle auto-pause
   cannot stop a silent LLM call during a long turn.
+- orphan cleanup only considers machines named ``ankacloud-*``: the account
+  may also hold the user's own machines, which must never be swept.
 """
 
 from __future__ import annotations
@@ -58,6 +60,9 @@ MAX_EXEC_SECONDS = 600
 MACHINE_DELETE_AFTER_SECONDS = 86400
 #: Activity lease renewed by set_timeout() while a turn runs.
 TURN_LEASE_ID = "ankacloud-turn"
+#: Prefix of names this control plane gives its machines; the orphan sweep
+#: ignores anything else in the account.
+OWNED_NAME_PREFIX = "ankacloud-"
 
 RUNTIME_SCRIPT = f"""#!/usr/bin/env bash
 set -euo pipefail
@@ -390,7 +395,7 @@ class InstaboxSandboxProvider:
             template_id, _, template_version = requested_template.partition("@")
         cpu, mem = self._size(vcpu, ram_mb)
         body: dict = {
-            "name": f"ankacloud-{uuid.uuid4().hex[:8]}",
+            "name": f"{OWNED_NAME_PREFIX}{uuid.uuid4().hex[:8]}",
             "templateId": template_id,
             "vcpus": cpu,
             "memMiB": mem,
@@ -525,7 +530,9 @@ class InstaboxSandboxProvider:
                                 min_age: float) -> list[str] | None:
         cutoff = time.time() - min_age
         orphans: list[str] = []
+        seen_orphans: set[str] = set()
         cursor: str | None = None
+        seen_cursors: set[str] = set()
         while True:
             params: dict = {"limit": 100}
             if cursor:
@@ -534,19 +541,27 @@ class InstaboxSandboxProvider:
                 self._api_key, self._base_url, "GET", "/v1/machines", params=params,
             )
             for machine in page.get("machines") or []:
-                machine_id = str(machine.get("id") or "")
-                state = str(machine.get("state") or "").lower()
-                if not machine_id or machine_id in referenced:
+                if not isinstance(machine, dict):
                     continue
+                # Only machines this control plane created: the account may
+                # also hold the user's own machines, which must never be swept.
+                if not str(machine.get("name") or "").startswith(OWNED_NAME_PREFIX):
+                    continue
+                machine_id = str(machine.get("id") or "")
+                if not machine_id or machine_id in referenced or machine_id in seen_orphans:
+                    continue
+                state = str(machine.get("state") or "").lower()
                 if state in ("deleting", "deleted"):
                     continue
                 created = _created_timestamp(machine)
                 if created is None or created > cutoff:
                     continue
+                seen_orphans.add(machine_id)
                 orphans.append(machine_id)
             cursor = page.get("nextCursor")
-            if not cursor:
+            if not cursor or cursor in seen_cursors:
                 return orphans
+            seen_cursors.add(cursor)
 
     async def kill_all(self, sandbox_ids: list[str]) -> int:
         killed = 0

@@ -159,6 +159,9 @@ can create a sandbox:
   with HTTP `429 quota_exceeded` — `sandbox limit reached (1 of 1)` — which InstaBox marks
   `retryable: false`. Archive/delete the existing thread (or upgrade the plan) before starting
   another thread on that account.
+- The orphan sweep only deletes machines whose name starts with `ankacloud-`, the prefix the
+  adapter gives every machine it creates; your own InstaBox machines in the same account are left
+  alone.
 - The provider's **Test** button reports the machine count from `GET /v1/usage`. When a thread
   fails while starting its sandbox, check the InstaBox side first:
   `curl -H "X-API-Key: $INSTABOX_API_KEY" https://api.instabox.sh/v1/usage` for the limits and
