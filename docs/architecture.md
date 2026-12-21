@@ -138,7 +138,9 @@ running processes across suspend/resume, so it declares `pause`; its examples ar
 `HOME`/`XDG_CONFIG_HOME` there for every command. Commands run over the sandbox management host's
 `/api/v1/processes/run` SSE stream; files use `/api/v1/files`. The agent port 8080 is exposed as a
 public user port (Tensorlake's proxy auth header is `Authorization`, which would collide with
-`anka serve`'s own bearer key; the agent API still requires its `ANKA_API_KEY`). `timeout_secs` is
+`anka serve`'s own bearer key; the agent API still requires its `ANKA_API_KEY`, and the flag is
+sandbox-wide, so ports exposed via `/portal/` are public too). The orphan sweep only considers
+sandboxes named `ankacloud-*`, leaving the user's own Tensorlake sandboxes alone. `timeout_secs` is
 an idle threshold and cannot be patched after create, so `set_timeout()` keeps a running turn's
 sandbox awake with a proxied management call. On the Free plan only one sandbox can be running at
 a time (suspended ones do not count) and each sandbox is limited to 1 vCPU / 1 GB.

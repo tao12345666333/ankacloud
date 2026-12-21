@@ -310,8 +310,8 @@ TENSORLAKE = ProviderKind(
                 help="Tensorlake API key (tl_apiKey_...). Empty falls back to TENSORLAKE_API_KEY."),
         Setting("base_url", "API endpoint", default="https://api.tensorlake.ai", endpoint=True),
         Setting("image", "Image",
-                help="Tensorlake sandbox image name (e.g. tensorlake/ubuntu-minimal). Empty "
-                     "uses the platform's default managed image."),
+                help="Tensorlake sandbox image name. Empty uses the platform's default "
+                     "managed image (currently tensorlake/ubuntu-minimal)."),
         Setting("vcpu", "Default vCPU", kind="int", default="1",
                 help="Used when a project does not set its own. The Free plan allows 1 vCPU / "
                      "1 GB per sandbox."),

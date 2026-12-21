@@ -74,10 +74,10 @@ def _install(monkeypatch, fake: FakeTensorlake) -> FakeTensorlake:
 
 
 def _sandbox(sandbox_id="sb_abc", *, status="running", created_at=None,
-             exposed_ports=None):
+             exposed_ports=None, name="ankacloud-test"):
     data = {
         "id": sandbox_id,
-        "name": "ankacloud-test",
+        "name": name,
         "status": status,
         "ingress_endpoint": "https://sandbox.tensorlake.ai",
         "sandbox_url": f"https://{sandbox_id}.sandbox.tensorlake.ai",
@@ -112,6 +112,14 @@ def test_tensorlake_size_default_reads_the_provider_row(store, config):
     custom = svc.create({"name": "tl2", "kind": "tensorlake",
                          "settings": {"api_key": "k", "vcpu": 4, "ram_mb": 8192}})
     assert svc.size_default(custom) == (4, 8192)
+
+
+def test_tensorlake_size_clamps_to_the_per_core_ratio():
+    provider = TensorlakeSandboxProvider({"api_key": "k", "vcpu": "4", "ram_mb": "1024"})
+    assert provider._size(None, None) == (4, 4096)
+    assert provider._size(2, 32768) == (2, 16384)
+    assert provider._size(1, 512) == (1, 1024)
+    assert provider._size(1, 8192) == (1, 8192)
 
 
 def test_tensorlake_pins_its_endpoint_and_reads_the_env_fallback(store, config):
@@ -161,6 +169,7 @@ async def test_tensorlake_create_posts_resources_and_starts_the_runtime(monkeypa
     assert body["allow_unauthenticated_access"] is True
     assert body["image"] == "tensorlake/ubuntu-systemd"
     assert body["wait"] is True
+    assert body["max_pending_secs"] == tensorlake.MAX_PENDING_SECONDS == 1800
 
     assert handle.sandbox_id == "sb_abc"
     assert handle.template == "tensorlake/ubuntu-systemd"
@@ -173,6 +182,7 @@ async def test_tensorlake_create_posts_resources_and_starts_the_runtime(monkeypa
     prepare = runner.calls[0]["body"]
     assert prepare["command"] == "bash"
     assert prepare["args"][0] == "-lc"
+    assert "id -u" in prepare["args"][1]
     assert "sudo mkdir -p /home/user" in prepare["args"][1]
     assert "chown" in prepare["args"][1]
     assert prepare["working_dir"] == "/"
@@ -286,6 +296,19 @@ async def test_tensorlake_collect_run_parses_sse_frames():
     result = await tensorlake._collect_run(signaled())
     assert result.exit_code == 128 + 15
 
+    async def timed_out():
+        yield "data: {\"signal\": 9, \"reason\": \"timed_out\"}"
+
+    result = await tensorlake._collect_run(timed_out())
+    assert result.exit_code == 124
+
+    async def oom_killed():
+        yield "data: {\"signal\": 9, \"oom_killed\": true}"
+
+    result = await tensorlake._collect_run(oom_killed())
+    assert result.exit_code == 137
+    assert "OOM killer" in result.stderr
+
 
 async def test_tensorlake_files_write_and_read(monkeypatch):
     fake = FakeTensorlake()
@@ -331,6 +354,20 @@ async def test_tensorlake_expose_patches_the_port_list_and_remembers_the_url(mon
     assert patch["api_key"] == "tl_apiKey_x"
 
 
+async def test_tensorlake_expose_accepts_an_empty_204_response(monkeypatch):
+    fake = FakeTensorlake()
+    fake.on("PATCH", "/sandboxes/sb_abc", _response(status=204))
+    _install(monkeypatch, fake)
+    handle = TensorlakeSandbox("sb_abc", api_key="tl_apiKey_x",
+                               base_url="https://api.tensorlake.ai",
+                               ingress_endpoint="https://sandbox.tensorlake.ai",
+                               exposed_ports=[8080])
+
+    url = await handle.expose(3000)
+    assert url == "https://3000-sb_abc.sandbox.tensorlake.ai"
+    assert handle.url_for(3000) == url
+
+
 async def test_tensorlake_connect_resumes_a_suspended_sandbox(monkeypatch):
     fake = FakeTensorlake()
     states = iter([_sandbox(status="suspended", exposed_ports=[8080]),
@@ -348,6 +385,27 @@ async def test_tensorlake_connect_resumes_a_suspended_sandbox(monkeypatch):
     assert resume["params"] == {"wait_ms": "30000"}
 
 
+async def test_tensorlake_connect_polls_a_202_resume(monkeypatch):
+    async def no_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr(tensorlake.asyncio, "sleep", no_sleep)
+    fake = FakeTensorlake()
+    states = iter([_sandbox(status="suspended", exposed_ports=[8080]),
+                   _sandbox(status="pending"),
+                   _sandbox(status="running", exposed_ports=[8080])])
+    fake.on("GET", "/sandboxes/sb_abc", lambda call: _response(next(states)))
+    fake.on("POST", "/sandboxes/sb_abc/resume", _response(status=202))
+    _install(monkeypatch, fake)
+
+    provider = TensorlakeSandboxProvider({"api_key": "tl_apiKey_x"})
+    handle = await provider.connect("sb_abc", timeout=60)
+
+    assert handle.sandbox_id == "sb_abc"
+    assert handle.agent_url == "https://8080-sb_abc.sandbox.tensorlake.ai"
+    assert fake.find("POST", "/sandboxes/sb_abc/resume")[0]["params"] == {"wait_ms": "30000"}
+
+
 async def test_tensorlake_connect_rejects_a_terminated_sandbox(monkeypatch):
     fake = FakeTensorlake()
     fake.on("GET", "/sandboxes/sb_abc",
@@ -356,6 +414,20 @@ async def test_tensorlake_connect_rejects_a_terminated_sandbox(monkeypatch):
     provider = TensorlakeSandboxProvider({"api_key": "tl_apiKey_x"})
     with pytest.raises(RuntimeError, match="terminated"):
         await provider.connect("sb_abc", timeout=5)
+
+
+async def test_tensorlake_wait_ready_timeout_names_the_bootstrap_log(monkeypatch):
+    async def no_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr(tensorlake.asyncio, "sleep", no_sleep)
+    monkeypatch.setattr(tensorlake, "_run_process",
+                        FakeRun(CommandResult(1, "", "connection refused")))
+    handle = TensorlakeSandbox("sb_abc", api_key="tl_apiKey_x",
+                               base_url="https://api.tensorlake.ai",
+                               ingress_endpoint="https://sandbox.tensorlake.ai")
+    with pytest.raises(TimeoutError, match="ankacloud-bootstrap.log"):
+        await handle.wait_ready(timeout=0.05)
 
 
 async def test_tensorlake_pause_kill_ping_and_keepalive(monkeypatch):
@@ -393,6 +465,20 @@ async def test_tensorlake_pause_kill_ping_and_keepalive(monkeypatch):
         await provider.set_timeout("gone_missing", timeout=600)
 
 
+async def test_tensorlake_ping_counts_pages_when_counts_is_missing(monkeypatch):
+    def list_sandboxes(call):
+        if call["params"].get("cursor"):
+            return _response({"sandboxes": [_sandbox("sb_2")], "next_cursor": None})
+        return _response({"sandboxes": [_sandbox("sb_1")], "next_cursor": "page-2"})
+
+    fake = FakeTensorlake().on("GET", "/sandboxes", list_sandboxes)
+    _install(monkeypatch, fake)
+    provider = TensorlakeSandboxProvider({"api_key": "tl_apiKey_x"})
+
+    assert await provider.ping() == "2 sandbox(es) in the account"
+    assert fake.find("GET", "/sandboxes")[0]["params"]["limit"] == 100
+
+
 async def test_tensorlake_list_unreferenced_paginates_and_skips_young_sandboxes(monkeypatch):
     now_ms = int(time.time() * 1000)
     old = now_ms - 1_000_000
@@ -408,6 +494,8 @@ async def test_tensorlake_list_unreferenced_paginates_and_skips_young_sandboxes(
             _sandbox("sb_old", created_at=old),
             _sandbox("sb_young", created_at=young),
             _sandbox("sb_dead", status="terminated", created_at=old),
+            _sandbox("sb_noage", created_at=None),
+            _sandbox("sb_user", created_at=old, name="anka-super"),
         ], "next_cursor": "page-2"})
 
     fake = FakeTensorlake().on("GET", "/sandboxes", list_sandboxes)
@@ -417,3 +505,17 @@ async def test_tensorlake_list_unreferenced_paginates_and_skips_young_sandboxes(
     orphans = await provider.list_unreferenced({"sb_ref"}, min_age=900)
     assert orphans == ["sb_old", "sb_old2"]
     assert fake.find("GET", "/sandboxes")[0]["params"]["limit"] == 100
+
+
+async def test_tensorlake_list_unreferenced_stops_on_a_repeating_cursor(monkeypatch):
+    now_ms = int(time.time() * 1000)
+    old = now_ms - 1_000_000
+
+    fake = FakeTensorlake().on("GET", "/sandboxes", lambda call: _response({
+        "sandboxes": [_sandbox("sb_old", created_at=old)], "next_cursor": "same-page",
+    }))
+    _install(monkeypatch, fake)
+    provider = TensorlakeSandboxProvider({"api_key": "tl_apiKey_x"})
+
+    assert await provider.list_unreferenced(set(), min_age=900) == ["sb_old"]
+    assert len(fake.find("GET", "/sandboxes")) == 2

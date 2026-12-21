@@ -173,11 +173,14 @@ can create a sandbox:
 ### Tensorlake specifics
 
 A Tensorlake sandbox is a cloud-hypervisor microVM; its provider row holds the API key, an optional
-image name (`tensorlake/ubuntu-minimal` by default, or `tensorlake/ubuntu-systemd`,
-`tensorlake/debian-minimal`, or a registered image) and the default machine size. The adapter
-creates every sandbox as a **named** one so it can suspend and resume; the agent port 8080 is
-exposed through Tensorlake's public user-port URL (`https://8080-<sandbox-id>.sandbox.tensorlake.ai`),
-and `anka serve` still requires its own `ANKA_API_KEY`.
+image name (`tensorlake/ubuntu-systemd`, `tensorlake/debian-minimal`, or a registered image; empty
+uses the platform default, `tensorlake/ubuntu-minimal` today) and the default machine size. The
+adapter creates every sandbox as a **named** one so it can suspend and resume; the agent port 8080
+is exposed through Tensorlake's public user-port URL
+(`https://8080-<sandbox-id>.sandbox.tensorlake.ai`), and `anka serve` still requires its own
+`ANKA_API_KEY`. The unauthenticated-access flag Tensorlake needs for that port is sandbox-wide, so
+any other port exposed through `/portal/` is reachable without credentials at the same kind of URL
+(management stays protected by the Tensorlake API key).
 
 - **Free plan: 1 running sandbox, 1 vCPU / 1 GB / 10 GiB, idle timeout up to 2 hours.** A
   suspended sandbox does not count toward the running limit; a second concurrently running
@@ -186,6 +189,8 @@ and `anka serve` still requires its own `ANKA_API_KEY`.
 - `timeout_secs` is an idle threshold, not a wall-clock lifetime: a named sandbox suspends when no
   proxied traffic has been in flight for that long and resumes on the next request. The reconciler
   renews it with a proxied call while a turn runs.
+- The orphan sweep only deletes sandboxes whose name starts with `ankacloud-`; your own
+  `tl sbx create` sandboxes in the same project are left alone.
 - The provider's **Test** button reports the active sandbox count from `GET /sandboxes`. To inspect
   an account from outside: `curl -H "Authorization: Bearer $TENSORLAKE_API_KEY"
   https://api.tensorlake.ai/sandboxes`. Delete stale sandboxes with

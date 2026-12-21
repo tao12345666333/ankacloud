@@ -28,10 +28,15 @@ against the live API (Free plan, default image ``tensorlake/ubuntu-minimal``):
   exposes the agent port 8080 at create and keeps user-port exposure
   unauthenticated: Tensorlake's own proxy auth header is ``Authorization``,
   which would collide with ``anka serve``'s own bearer key in the same header
-  (the sandbox API is still protected by its ``ANKA_API_KEY``).
+  (the sandbox API is still protected by its ``ANKA_API_KEY``). The flag is
+  sandbox-wide, so every port later exposed through ``/portal/`` is public as
+  well (reaching it needs only the URL, no credential).
 - ``timeout_secs`` cannot be patched after create (PATCH rejects unknown
   fields), so ``set_timeout`` renews the idle timer with a proxied management
   call instead — the documented way traffic keeps a sandbox awake.
+- orphan cleanup only considers sandboxes named ``ankacloud-*``: the project
+  may also hold the user's own ``tl sbx create`` machines, which must never be
+  swept.
 """
 
 from __future__ import annotations
@@ -61,7 +66,11 @@ RUNTIME_SCRIPT_PATH = "/home/user/.ankacloud-runtime.sh"
 RUNTIME_LOG = "/home/user/.ankacloud-bootstrap.log"
 
 #: Longest a create may wait in the capacity queue before Tensorlake fails it.
-MAX_PENDING_SECONDS = 600
+#: Tensorlake recommends 1800+ (bare-metal hosts can take up to 20 minutes to boot).
+MAX_PENDING_SECONDS = 1800
+#: Prefix of names this control plane gives its sandboxes; the orphan sweep
+#: ignores anything else in the project.
+OWNED_NAME_PREFIX = "ankacloud-"
 
 RUNTIME_SCRIPT = f"""#!/usr/bin/env bash
 set -euo pipefail
@@ -152,7 +161,14 @@ async def _json_request(api_key: str, base_url: str, method: str, path: str, *,
 
 
 async def _collect_run(lines) -> CommandResult:
-    """Turn the ``/processes/run`` SSE ``data:`` frames into a CommandResult."""
+    """Turn the ``/processes/run`` SSE ``data:`` frames into a CommandResult.
+
+    A timeout ends the process with ``signal: 9, reason: "timed_out"`` and is
+    reported as exit code 124 (the convention other providers in this repo
+    use); any other signal maps to 128 + signal. Tensorlake also flags an OOM
+    kill with ``oom_killed: true`` — record that in stderr so a 1 GB sandbox
+    failure is diagnosable from the command result alone.
+    """
     stdout: list[str] = []
     stderr: list[str] = []
     exit_code: int | None = None
@@ -172,8 +188,14 @@ async def _collect_run(lines) -> CommandResult:
         if "line" in event:
             target = stderr if event.get("stream") == "stderr" else stdout
             target.append(str(event["line"]))
-        elif event.get("exit_code") is not None:
+            continue
+        if event.get("oom_killed"):
+            stderr.append("process killed by the OOM killer")
+        reason = str(event.get("reason") or "")
+        if event.get("exit_code") is not None:
             exit_code = int(event["exit_code"])
+        elif reason == "timed_out":
+            exit_code = 124
         elif event.get("signal") is not None:
             exit_code = 128 + int(event["signal"])
     if exit_code is None:
@@ -395,7 +417,11 @@ class TensorlakeSandboxProvider:
     def _size(self, vcpu: int | None, ram_mb: int | None) -> tuple[int, int]:
         cpu = int(self.settings.get("vcpu") or 1) if vcpu is None else int(vcpu)
         mem = int(self.settings.get("ram_mb") or 1024) if ram_mb is None else int(ram_mb)
-        return max(1, cpu), max(1024, mem)
+        cpu = max(1, cpu)
+        # Tensorlake requires 1024-8192 MB per CPU core; the project editor
+        # allows vcpu and ram_mb to be set independently, so clamp here instead
+        # of letting a create fail with a 400/422.
+        return cpu, min(max(mem, 1024 * cpu), 8192 * cpu)
 
     def _handle(self, data: dict, *, template: str | None = None,
                 exposed_ports: list | None = None) -> TensorlakeSandbox:
@@ -444,7 +470,7 @@ class TensorlakeSandboxProvider:
         requested_image = template if template is not None else self.default_template()
         cpu, mem = self._size(vcpu, ram_mb)
         body: dict = {
-            "name": f"ankacloud-{uuid.uuid4().hex[:8]}",
+            "name": f"{OWNED_NAME_PREFIX}{uuid.uuid4().hex[:8]}",
             "resources": {"cpus": cpu, "memory_mb": mem},
             "timeout_secs": max(60, int(timeout)),
             "exposed_ports": [AGENT_PORT],
@@ -469,15 +495,22 @@ class TensorlakeSandboxProvider:
                 handle = self._handle(data, template=requested_image, exposed_ports=exposed)
             # The image's user home is /home/tl-user; create the agent
             # layout's /home/user owned by the login user before anything
-            # writes into it.
+            # writes into it. Official images run as tl-user (passwordless
+            # sudo); a custom image may run as root, where sudo may not exist.
+            home = shlex.quote(AGENT_HOME)
             prepared = await handle.run(
-                f"sudo mkdir -p {shlex.quote(AGENT_HOME)} && "
-                f"sudo chown \"$(id -u):$(id -g)\" {shlex.quote(AGENT_HOME)}",
+                f"uid=\"$(id -u)\"; "
+                f"if [ \"$uid\" = 0 ]; then "
+                f"mkdir -p {home} && chown \"$uid:$(id -g)\" {home}; "
+                f"else "
+                f"sudo mkdir -p {home} && sudo chown \"$uid:$(id -g)\" {home}; "
+                f"fi",
                 timeout=60, cwd="/",
             )
             if not prepared.ok:
                 raise RuntimeError(
-                    f"tensorlake: could not create {AGENT_HOME}: "
+                    f"tensorlake: could not create {AGENT_HOME} (the image must run as "
+                    f"root or have a passwordless-sudo user such as tl-user): "
                     f"{prepared.stderr.strip()[:300]}"
                 )
             if config_toml is not None:
@@ -555,18 +588,30 @@ class TensorlakeSandboxProvider:
 
     async def ping(self) -> str:
         data = await _json_request(self._api_key, self._base_url, "GET", "/sandboxes",
-                                   params={"limit": 1})
+                                   params={"limit": 100})
         counts = data.get("counts") if isinstance(data, dict) else None
         total = counts.get("total") if isinstance(counts, dict) else None
         if total is None:
+            # ``counts`` is present in the live response but not in the
+            # documented schema; fall back to walking the pages.
             total = len(data.get("sandboxes") or []) if isinstance(data, dict) else 0
+            cursor = data.get("next_cursor") if isinstance(data, dict) else None
+            seen: set[str] = set()
+            while cursor and cursor not in seen:
+                seen.add(cursor)
+                page = await _json_request(self._api_key, self._base_url, "GET",
+                                           "/sandboxes", params={"limit": 100, "cursor": cursor})
+                total += len(page.get("sandboxes") or [])
+                cursor = page.get("next_cursor")
         return f"{int(total)} sandbox(es) in the account"
 
     async def list_unreferenced(self, referenced: set[str], *,
                                 min_age: float) -> list[str] | None:
         cutoff = time.time() - min_age
         orphans: list[str] = []
+        seen_orphans: set[str] = set()
         cursor: str | None = None
+        seen_cursors: set[str] = set()
         while True:
             params: dict = {"limit": 100}
             if cursor:
@@ -576,8 +621,13 @@ class TensorlakeSandboxProvider:
             for sandbox in page.get("sandboxes") or []:
                 if not isinstance(sandbox, dict):
                     continue
+                # Only sandboxes this control plane created: the project may
+                # also hold the user's own `tl sbx create` machines, which
+                # must never be swept.
+                if not str(sandbox.get("name") or "").startswith(OWNED_NAME_PREFIX):
+                    continue
                 sandbox_id = str(sandbox.get("id") or sandbox.get("sandbox_id") or "")
-                if not sandbox_id or sandbox_id in referenced:
+                if not sandbox_id or sandbox_id in referenced or sandbox_id in seen_orphans:
                     continue
                 status = str(sandbox.get("status") or "").lower()
                 if status in ("terminated", "archived"):
@@ -585,10 +635,12 @@ class TensorlakeSandboxProvider:
                 created = _created_timestamp(sandbox)
                 if created is None or created > cutoff:
                     continue
+                seen_orphans.add(sandbox_id)
                 orphans.append(sandbox_id)
             cursor = page.get("next_cursor")
-            if not cursor:
+            if not cursor or cursor in seen_cursors:
                 return orphans
+            seen_cursors.add(cursor)
 
     async def kill_all(self, sandbox_ids: list[str]) -> int:
         killed = 0
