@@ -1,3 +1,5 @@
+import json
+
 from fastapi.testclient import TestClient
 
 import ankacloud.main as main_mod
@@ -66,6 +68,42 @@ def test_web_api_and_auth(tmp_path, monkeypatch):
     # memory api bypasses web auth (has its own token) and is disabled
     # outright when no memory token is configured
     assert client.get("/api/memory/threads/t-1/v1/stats").status_code == 503
+
+    reset_memory_manager()
+
+
+def test_live_stream_accepts_query_token(tmp_path, monkeypatch):
+    """The UI's EventSource cannot send an Authorization header.
+
+    With ANKACLOUD_WEB_TOKEN set, history loaded with the bearer header but the
+    live stream 401'd; the client now passes the token as ?t=, which web_auth
+    accepts on guarded paths. A missing or wrong token must still 401.
+    """
+    monkeypatch.setenv("E2B_API_KEY", "test")
+    monkeypatch.setenv("ANKACLOUD_DB", str(tmp_path / "t.db"))
+    monkeypatch.setenv("ANKACLOUD_WEB_TOKEN", "secret-token")
+    monkeypatch.setenv("ANKACLOUD_CONFIG_DIR", str(tmp_path / "cfg"))  # build_app points ankaloop's CONFIG_DIR here
+
+    from ankaloop.memory import reset_memory_manager
+
+    reset_memory_manager()
+    app = main_mod.build_app()
+    client = TestClient(app)
+    h = {"Authorization": "Bearer secret-token"}
+    tid = client.post("/api/threads", headers=h, json={"title": "stream"}).json()["id"]
+    event = app.state.store.append_event(
+        thread_id=tid, turn_id="turn-1", type="assistant.message", payload={"content": "hi"}
+    )
+
+    assert client.get(f"/api/threads/{tid}/stream").status_code == 401
+    assert client.get(f"/api/threads/{tid}/stream?t=wrong").status_code == 401
+
+    with client.stream("GET", f"/api/threads/{tid}/stream?t=secret-token&types=assistant.message") as r:
+        assert r.status_code == 200
+        assert r.headers["content-type"].startswith("text/event-stream")
+        lines = r.iter_lines()
+        assert next(lines) == f"id: {event['seq']}"
+        assert json.loads(next(lines).removeprefix("data: "))["type"] == "assistant.message"
 
     reset_memory_manager()
 

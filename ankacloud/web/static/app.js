@@ -1284,7 +1284,11 @@ async function selectThread(id) {
   const last = data.events[data.events.length - 1];
   const more = data.events.length > 0 && data.events.length % 1000 === 0;
   const streamFrom = last ? (more ? Number.MAX_SAFE_INTEGER : last.seq) : 0;
-  state.es = new EventSource(`/api/threads/${id}/stream?after_seq=${streamFrom}&types=${LIVE_TYPES.join(",")}`);
+  // EventSource cannot set an Authorization header, so the token rides in the
+  // query string (web_auth accepts ?t= on every guarded path, the same escape
+  // hatch portal links use).
+  const auth = token ? `&t=${encodeURIComponent(token)}` : "";
+  state.es = new EventSource(`/api/threads/${id}/stream?after_seq=${streamFrom}&types=${LIVE_TYPES.join(",")}${auth}`);
   state.es.onmessage = (m) => {
     if (state.currentId !== id) return;
     let ev;
