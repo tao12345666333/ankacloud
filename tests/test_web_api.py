@@ -391,3 +391,34 @@ def test_thread_creation_accepts_model_and_effort(tmp_path, monkeypatch):
         assert "unknown model" in r.json()["detail"]
     finally:
         reset()
+
+
+def test_thread_file_read_uses_threads_sandbox_provider(tmp_path, monkeypatch):
+    """File reads connect through the provider that owns the thread's sandbox."""
+    client, reset = _client(tmp_path, monkeypatch)
+    try:
+        tid = client.post("/api/threads", json={"title": "files"}).json()["id"]
+        client.app.state.store.update_thread(tid, sandbox_id="sbx-1", sandbox_state="running")
+
+        read_paths: list[str] = []
+
+        class FakeSandbox:
+            async def files_read(self, path: str) -> str:
+                read_paths.append(path)
+                return "hello\n"
+
+        class FakeProvider:
+            async def connect(self, sandbox_id: str, *, timeout: int):
+                assert (sandbox_id, timeout) == ("sbx-1", 60)
+                return FakeSandbox()
+
+        runner = client.app.state.threads.runner
+        monkeypatch.setattr(runner, "provider_for", lambda thread, project=None: FakeProvider())
+
+        r = client.get(f"/api/threads/{tid}/files/notes/hello.txt")
+
+        assert r.status_code == 200, r.text
+        assert r.json() == {"path": "notes/hello.txt", "content": "hello\n"}
+        assert read_paths == ["/home/user/notes/hello.txt"]
+    finally:
+        reset()
