@@ -459,7 +459,7 @@ textarea.input { height: auto; padding: 9px 11px; resize: vertical; line-height:
 .msg-foot .copy { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px;
                   border: none; background: transparent; color: var(--text-3); font-size: 11px;
                   border-radius: 5px; cursor: pointer; }
-.msg-foot .copy:hover { background: var(--surface-2); color: var(--text); }
+.msg-foot .copy:hover, .msg-foot .copy:active { background: var(--surface-2); color: var(--text); }
 .msg-foot .copy svg { width: 12px; height: 12px; }
 /* Per-response speed: estimated tokens/s and TTFT. The live value sits in the
    always-visible label row; the settled one in the hover-revealed footer,
@@ -914,8 +914,6 @@ details.setuprow pre { margin: 0 10px 8px; white-space: pre-wrap; font-size: 11p
   .seg button { height: 34px; }
   .seg input[type=checkbox], .check input { width: 20px; height: 20px; }
   .gh-status a { padding: 6px 10px; }
-  /* message actions are for pointer users; a tap would fight with text selection */
-  .msg-foot { display: none; }
   .settings-nav a { padding: 10px 12px; }
   .list-row { padding: 12px 10px; }
   .mcp-row { align-items: flex-start; flex-wrap: wrap; }
@@ -954,6 +952,20 @@ details.setuprow pre { margin: 0 10px 8px; white-space: pre-wrap; font-size: 11p
   .topbar { gap: 4px; padding-left: 6px; padding-right: 6px; }
   .topbar-title { font-size: 14px; }
   .crumbs { font-size: 11px; }
+}
+
+/* Touch screens never hover, so the message actions stay on screen and grow
+   to a finger-sized target. Only the parts a pointer can use are dropped: the
+   turn id and the speed chip's explanation (its tooltip cannot be opened).
+   A user turn puts its actions under the bubble; beside it, they would be
+   pushed off the edge of a phone. */
+@media (hover: none) {
+  .turn-user { flex-direction: column; align-items: flex-end; gap: 2px; }
+  .msg-foot { opacity: 1; }
+  .msg-foot .turn-id, .msg-foot .speed { display: none; }
+  /* the label itself answers the tap; the browser's blue flash does not fit */
+  .msg-foot .copy { height: 34px; padding: 0 9px; font-size: 12px; -webkit-tap-highlight-color: transparent; }
+  .msg-foot .copy svg { width: 14px; height: 14px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
