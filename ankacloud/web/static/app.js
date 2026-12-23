@@ -3481,6 +3481,10 @@ async function renderSecuritySettings(pane, meta) {
     if (token) headers.Authorization = "Bearer " + token;
     else delete headers.Authorization;
     toast("Token saved");
+    // A saved token makes the rejected-browser notice obsolete; a wrong one
+    // will re-arm it on the connection check below.
+    document.querySelector(".token-notice")?.remove();
+    state.tokenPrompted = false;
     try { await api("/api/threads?limit=1"); toast("Connection OK"); }
     catch (e) { toast(`Connection failed: ${e.message}`, "error"); }
     refreshThreads();
