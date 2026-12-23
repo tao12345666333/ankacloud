@@ -111,12 +111,15 @@ set `ANKACLOUD_MEMORY_PUBLIC_URL` separately.
 ## Security notes
 
 - **Web API auth**: with `ANKACLOUD_WEB_TOKEN` set, `/api/*` and `/portal/*` require
-  `Authorization: Bearer <token>`. The live event stream (`EventSource`) and portal pages cannot set
-  that header, so every guarded path also accepts `?t=<token>`; the web UI appends it itself. Empty
-  means an open API — acceptable only on localhost or behind tailnet auth.
-- **Token in query strings**: the live-stream and portal URLs carry the token as `?t=`, so a reverse
-  proxy or access log that records query strings records it too. Disable query logging or redact
-  `t=` for those paths if the logs are shared.
+  `Authorization: Bearer <token>`. The live event stream (`EventSource`), portal pages and the GitHub
+  "Connect" link cannot set that header, so every guarded path (including `/auth/github/start`) also
+  accepts `?t=<token>`; the web UI appends it itself. Empty means an open API — acceptable only on
+  localhost or behind tailnet auth.
+- **Token in query strings**: those URLs carry the token as `?t=`, and query strings are logged. The
+  control plane's own uvicorn access log (`journalctl -u ankacloud` under the systemd unit) records
+  every stream open and reconnect, and a reverse proxy records them too. Restrict log access and
+  redact the `t=` parameter before shipping logs off-host; a redacting access-log filter is a
+  follow-up.
 - **Credentials** live in `/etc/ankacloud/env` (0600) or in SQLite (provider keys are stored
   plaintext, same trust boundary as the database) and are always returned masked by the API.
 - **Sandbox isolation**: code, shell and network all run inside the sandbox, never on the control

@@ -77,7 +77,7 @@ deployments prefer to inject them.
 | `ANKACLOUD_PORT` | `8000` | Listen port |
 | `ANKACLOUD_DB` | `./ankacloud.db` (`/data/ankacloud.db` in the image) | SQLite file |
 | `ANKACLOUD_CONFIG_DIR` | `~/.config/ankaloop` | Memory / skills / persona — the single source of truth pushed into every sandbox |
-| `ANKACLOUD_WEB_TOKEN` | empty | Bearer token for `/api/*` and `/portal/*`. Empty = open API, acceptable only on localhost or behind tailnet auth. The live stream and portal pages pass it as `?t=`; see [deployment](deployment.md#security-notes). |
+| `ANKACLOUD_WEB_TOKEN` | empty | Bearer token for `/api/*` and `/portal/*`. Empty = open API, acceptable only on localhost or behind tailnet auth. The live stream, portal pages and GitHub OAuth pass it as `?t=`; see [deployment](deployment.md#security-notes). |
 | `ANKACLOUD_LOG_LEVEL` | `INFO` | Log level |
 
 ### Per-turn budgets and liveness

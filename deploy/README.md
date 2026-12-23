@@ -107,9 +107,10 @@ both.
 
 ### The token appears in access logs
 
-The live-stream and portal URLs carry the token as `?t=`, so a reverse proxy or access log that
-records query strings records it too. If those logs are shared, disable query-string logging or
-redact `t=` for `/api/threads/*/stream` and `/portal/*`.
+The live stream, portal pages and the GitHub "Connect" link carry the token as `?t=`, and query
+strings are logged: the control plane's own uvicorn access log (`journalctl -u ankacloud`) records
+every stream open and reconnect, and a reverse proxy records them too. Restrict journald access and
+redact the `t=` parameter before shipping logs off-host.
 
 ### Machine-local use only
 
@@ -118,9 +119,9 @@ An SSH port forward (`ssh -L 8000:127.0.0.1:8000 <host>`) also works and require
 ## Security notes
 
 - Web API auth: with `ANKACLOUD_WEB_TOKEN` set, `/api/*` (except memory) requires
-  `Authorization: Bearer <token>` or `?t=<token>` (the live stream and portal pages use the latter);
-  leaving it empty disables auth, so pair that with listening on 127.0.0.1 only or with protection
-  at the reverse-proxy layer.
+  `Authorization: Bearer <token>` or `?t=<token>` (the live stream, portal pages and GitHub OAuth use
+  the latter); leaving it empty disables auth, so pair that with listening on 127.0.0.1 only or with
+  protection at the reverse-proxy layer.
 - `/etc/ankacloud/env` holds API keys, is mode 0600 and readable by root only; systemd runs as the
   `ankacloud` user, the venv is read-only, and only `/var/lib/ankacloud` is writable (see the unit's
   hardening options).
