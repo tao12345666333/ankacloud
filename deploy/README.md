@@ -94,8 +94,10 @@ SSE streaming events work fine behind tailscale serve/funnel (it is an unbuffere
 proxy, and the app also sends a keepalive every 15 seconds). Do not configure a path rewrite — pass
 paths through unchanged.
 
-**When using tailscale serve, prefer leaving `ANKACLOUD_WEB_TOKEN` empty**: the tailnet itself is the
-authentication boundary. The reason is in the known issue below.
+Setting `ANKACLOUD_WEB_TOKEN` makes the token the authentication boundary, and works behind either
+option: the web UI's live event stream passes it as `?t=` because `EventSource` cannot send an
+`Authorization` header. The token is long-lived, so prefer tailnet auth if you do not need the
+control plane on the public internet.
 
 ### Option B: nginx + TLS
 
@@ -103,18 +105,12 @@ For a real domain or a public service, use [nginx.conf.example](nginx.conf.examp
 streaming events require `proxy_buffering off` plus a long read timeout; the template already has
 both.
 
-### Known issue: the token conflicts with the Web UI's live stream
+### The token appears in access logs
 
-Once `ANKACLOUD_WEB_TOKEN` is set, every `/api/*` endpoint (except `/api/memory`) requires a bearer
-token — but the frontend's live event stream uses the browser's native `EventSource`, which
-**cannot send an Authorization header**, so it gets a 401: history still loads, live updates do not
-arrive. Therefore:
-
-- Inside a tailnet (serve, recommended): leave the token empty and rely on tailnet auth; everything
-  works.
-- Publicly exposed (funnel or nginx): with a token and the current frontend the live stream is
-  broken; the stream endpoint needs query-parameter token support or the frontend needs to switch
-  to fetch-based streaming. Update this section once that is fixed.
+The live stream, portal pages and the GitHub "Connect" link carry the token as `?t=`, and query
+strings are logged: the control plane's own uvicorn access log (`journalctl -u ankacloud`) records
+every stream open and reconnect, and a reverse proxy records them too. Restrict journald access and
+redact the `t=` parameter before shipping logs off-host.
 
 ### Machine-local use only
 
@@ -123,8 +119,9 @@ An SSH port forward (`ssh -L 8000:127.0.0.1:8000 <host>`) also works and require
 ## Security notes
 
 - Web API auth: with `ANKACLOUD_WEB_TOKEN` set, `/api/*` (except memory) requires
-  `Authorization: Bearer <token>`; leaving it empty disables auth, so pair that with listening on
-  127.0.0.1 only or with protection at the reverse-proxy layer.
+  `Authorization: Bearer <token>` or `?t=<token>` (the live stream, portal pages and GitHub OAuth use
+  the latter); leaving it empty disables auth, so pair that with listening on 127.0.0.1 only or with
+  protection at the reverse-proxy layer.
 - `/etc/ankacloud/env` holds API keys, is mode 0600 and readable by root only; systemd runs as the
   `ankacloud` user, the venv is read-only, and only `/var/lib/ankacloud` is writable (see the unit's
   hardening options).

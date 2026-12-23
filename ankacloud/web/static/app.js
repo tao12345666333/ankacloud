@@ -1284,7 +1284,11 @@ async function selectThread(id) {
   const last = data.events[data.events.length - 1];
   const more = data.events.length > 0 && data.events.length % 1000 === 0;
   const streamFrom = last ? (more ? Number.MAX_SAFE_INTEGER : last.seq) : 0;
-  state.es = new EventSource(`/api/threads/${id}/stream?after_seq=${streamFrom}&types=${LIVE_TYPES.join(",")}`);
+  // EventSource cannot set an Authorization header, so the token rides in the
+  // query string (web_auth accepts ?t= on every guarded path, the same escape
+  // hatch portal links use).
+  const auth = token ? `&t=${encodeURIComponent(token)}` : "";
+  state.es = new EventSource(`/api/threads/${id}/stream?after_seq=${streamFrom}&types=${LIVE_TYPES.join(",")}${auth}`);
   state.es.onmessage = (m) => {
     if (state.currentId !== id) return;
     let ev;
@@ -3477,6 +3481,10 @@ async function renderSecuritySettings(pane, meta) {
     if (token) headers.Authorization = "Bearer " + token;
     else delete headers.Authorization;
     toast("Token saved");
+    // A saved token makes the rejected-browser notice obsolete; a wrong one
+    // will re-arm it on the connection check below.
+    document.querySelector(".token-notice")?.remove();
+    state.tokenPrompted = false;
     try { await api("/api/threads?limit=1"); toast("Connection OK"); }
     catch (e) { toast(`Connection failed: ${e.message}`, "error"); }
     refreshThreads();

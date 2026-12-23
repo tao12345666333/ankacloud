@@ -157,8 +157,9 @@ def build_app(config: Config | None = None) -> FastAPI:
 
     # Optional bearer auth for the web API (dev mode when unset). Guards
     # /api/* (except the memory API, which has its own token) and /portal/*;
-    # portal pages open in a new tab, where a browser cannot set an
-    # Authorization header, so they also accept ?t=<token>.
+    # the live event stream (EventSource) and portal pages open in contexts
+    # where a browser cannot set an Authorization header, so every guarded
+    # path also accepts ?t=<token>.
     @app.middleware("http")
     async def web_auth(request: Request, call_next):
         expected = config.web_token
