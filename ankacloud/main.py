@@ -9,7 +9,7 @@ import os
 import pathlib
 from contextlib import asynccontextmanager
 
-from ankaloop.memory import get_memory_manager
+from ankaloop.memory import MemoryManager
 from fastapi import FastAPI, Request
 
 from . import __version__
@@ -126,7 +126,13 @@ def build_app(config: Config | None = None) -> FastAPI:
     dreamer = MemoryDreamerLoop(config, store=store)
     titles = TitleService(config, store, bus)
     threads = ThreadService(config, store, bus, runner, dreamer=dreamer, titles=titles)
-    memory = get_memory_manager()
+    # The control plane is the memory server, not an HTTP client of the
+    # sandbox whose config.toml happens to be present in XDG_CONFIG_HOME.
+    # HomeMemoryTool resolves the same process-wide manager, so replace the
+    # singleton as well as the local reference to keep every consumer aligned.
+    memory = MemoryManager()
+    ankaloop_memory._memory_manager = memory
+    ankaloop_memory._memory_manager_project_root = None
     home = HomeAgentService(config, store, bus, threads, memory, memory_write_lock=dreamer.write_lock,
                             skills=skills, mcp=mcp, home_mcp=HomeMcpService(store))
     threads.on_turn_complete = home.notify_thread_complete

@@ -1,12 +1,28 @@
 """Shared fixtures: fake sandbox provider / runner, temp store."""
 
 import asyncio
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+
+_TEST_XDG = None
+
+
+def pytest_configure():
+    # Tests import the app at collection time. Do not inherit a sandbox's HTTP
+    # memory profile or the host's LLM credentials into that process.
+    global _TEST_XDG
+    _TEST_XDG = tempfile.TemporaryDirectory(prefix="ankacloud-test-xdg-")
+    os.environ["XDG_CONFIG_HOME"] = _TEST_XDG.name
+    for name in ("OR_KEY", "OPENAI_API_KEY", "OR_URL", "ANKA_OPENAI_BASE",
+                 "ANKA_CHAT_MODEL", "ANKA_API_TYPE", "ANKA_REASONING_EFFORT"):
+        os.environ.pop(name, None)
 
 
 class FakeSandbox:

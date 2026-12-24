@@ -26,6 +26,35 @@ def test_app_lifespan_starts_and_stops(tmp_path, monkeypatch):
     reset_memory_manager()
 
 
+def test_app_uses_local_memory_with_sandbox_http_profile(tmp_path, monkeypatch):
+    """The control plane serves local memory even under a sandbox's HTTP profile."""
+    monkeypatch.setenv("E2B_API_KEY", "test")
+    monkeypatch.setenv("ANKACLOUD_DB", str(tmp_path / "t.db"))
+    monkeypatch.setenv("ANKACLOUD_CONFIG_DIR", str(tmp_path / "cfg"))
+
+    import ankaloop.config as ankaloop_config
+    import ankaloop.memory as ankaloop_memory
+
+    profile = tmp_path / "xdg" / "ankaloop"
+    profile.mkdir(parents=True)
+    (profile / "config.toml").write_text(
+        '[memory]\nbackend = "http"\nurl = "http://sandbox.invalid/api/memory/threads/test"\n'
+        'token = "thread-token"\n'
+    )
+    monkeypatch.setattr(ankaloop_config, "CONFIG_FILE", profile / "config.toml")
+    ankaloop_memory.reset_memory_manager()
+
+    app = main_mod.build_app()
+    memory = app.state.home.memory
+    assert type(memory) is ankaloop_memory.MemoryManager
+    assert ankaloop_memory.get_memory_manager() is memory
+    assert memory.user_store.memory_dir == tmp_path / "cfg" / "memory"
+    tool = app.state.home.services().tool_registry.get_tool("memory")
+    assert tool.execute(action="write", content="# local memory").success
+    assert tool.execute(action="read").content == "# local memory"
+    ankaloop_memory.reset_memory_manager()
+
+
 def test_web_api_and_auth(tmp_path, monkeypatch):
     monkeypatch.setenv("E2B_API_KEY", "test")
     monkeypatch.setenv("ANKACLOUD_DB", str(tmp_path / "t.db"))
