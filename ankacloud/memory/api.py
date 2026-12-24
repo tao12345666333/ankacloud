@@ -259,7 +259,10 @@ def create_memory_router(config: Config, memory: MemoryManager,
     @router.get("/facts/{key:path}")
     async def get_fact(key: str, scope: str | None = None, thread_id: str = Depends(thread_scope)) -> dict:
         require_scope(scope)
-        fact = global_store.get_fact(key)
+        own_key = own_fact_key(thread_id, key)
+        fact = global_store.get_fact(own_key) if own_key is not None else None
+        if fact is None and own_key != key:
+            fact = global_store.get_fact(key)
         if fact is not None and fact_owner(fact) not in (None, thread_id):
             raise HTTPException(status_code=404, detail="fact not found")
         return {"fact": fact}

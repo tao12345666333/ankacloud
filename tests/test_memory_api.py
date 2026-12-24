@@ -155,7 +155,9 @@ def test_facts_global_persona_read_only(env):
     # Writes land in the thread's own key namespace; the fact itself is
     # global, so a peer can list it but cannot read it by key.
     a.upsert_fact("favorite-lang", "Rust", category="pref")
+    assert a.get_fact("favorite-lang")["value"] == "Rust"
     assert a.get_fact("favorite-lang@t-aaaa")["value"] == "Rust"
+    assert b.get_fact("favorite-lang") is None
     assert b.get_fact("favorite-lang@t-aaaa") is None
     assert [f["key"] for f in b.search_facts("Rust")] == ["favorite-lang@t-aaaa"]
     assert "favorite-lang@t-aaaa: Rust" in b.get_memory_context()
