@@ -146,6 +146,22 @@ async def test_create_rewrites_loopback_memory_url_for_the_sandbox(config, store
     assert 'url = "https://mem.example/api/memory/threads/t-1234abcd"' in sandbox.files["/home/user/.config/ankaloop/config.toml"]
 
 
+async def test_initial_config_auth_does_not_preempt_final_memory_url(config, store):
+    """The pre-bootstrap config carries auth, while the handle-derived memory URL is final."""
+    import tomllib
+
+    config.memory_token = "mem-tok"
+    thread = make_thread(store, project_id=None)
+    runner = make_runner(config, store)
+    sandbox, _ = await runner._create(thread)
+    initial = tomllib.loads(runner.providers.provider.last_config_toml)
+    final = tomllib.loads(sandbox.files["/home/user/.config/ankaloop/config.toml"])
+
+    assert initial["server"]["auth"] == final["server"]["auth"]
+    assert final["server"]["auth"]["api_key"] == runner.providers.provider.last_envs["ANKA_API_KEY"]
+    assert final["memory"]["url"] == "https://8000-fake.example/api/memory/threads/t-1234abcd"
+
+
 async def test_create_without_token_public_clone(config, store):
     seed_project(store)
     thread = make_thread(store)
