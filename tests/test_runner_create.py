@@ -369,7 +369,10 @@ async def test_create_resolves_provider_project_then_global_then_env(config, sto
         sandbox, _ = await runner._create(store.get_thread("t-1234abcd"))
         p = runner.providers.provider
         toml = sandbox.files["/home/user/.config/ankaloop/config.toml"]
-        assert p.last_config_toml == toml  # same config before and after anka serve starts
+        initial = tomllib.loads(p.last_config_toml)
+        final = tomllib.loads(toml)
+        assert initial["server"]["auth"] == final["server"]["auth"]
+        assert final["server"]["auth"] == {"enabled": True, "api_key": p.last_envs["ANKA_API_KEY"]}
         # It carries the provider key and the memory token: not world-readable.
         assert {"cmd": "chmod 600 /home/user/.config/ankaloop/config.toml", "cwd": None} in sandbox.commands
         return p.last_envs, _decode_chat(tomllib.loads(toml)["chat"])

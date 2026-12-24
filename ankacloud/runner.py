@@ -241,7 +241,7 @@ class AgentRunner:
         mcp_servers = resolve_mcp_servers(self.store, thread) if self.store is not None else []
         return self.config.render_sandbox_config_toml(
             thread["id"], provider, memory_base_url=self.config.memory_url(sandbox),
-            mcp_servers=mcp_servers,
+            mcp_servers=mcp_servers, agent_api_key=thread.get("sandbox_api_key"),
         )
 
     async def _rotate_if_needed(self, thread: dict) -> None:
@@ -526,6 +526,11 @@ class AgentRunner:
         # itself), so it is resolved after creation, before anka serve starts.
         sandbox = None
         try:
+            # Give a bootstrapped runtime its server credential before its
+            # first process starts; the final config below fills in the
+            # sandbox-dependent memory URL.
+            thread["sandbox_api_key"] = api_key
+            initial_config_toml = self._sandbox_config_toml(thread, provider)
             if not sandbox_provider.supports("templates"):
                 if template:
                     logger.info("thread %s template %r ignored: %s cannot start from a "
@@ -535,7 +540,7 @@ class AgentRunner:
                 envs=envs, timeout=self.config.sandbox_timeout_seconds,
                 # A project with a template overrides the provider's; without
                 # one the provider's configured default applies.
-                template=template, network=network, config_toml=None,
+                template=template, network=network, config_toml=initial_config_toml,
                 vcpu=vcpu, ram_mb=ram_mb, bootstrap=self._bootstrap_for(sandbox_provider),
             )
             config_toml = self._sandbox_config_toml(thread, provider, sandbox)

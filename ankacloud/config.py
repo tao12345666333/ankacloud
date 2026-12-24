@@ -320,7 +320,8 @@ class Config:
     def render_sandbox_config_toml(self, thread_id: str | None = None,
                                    provider: dict | None = None,
                                    memory_base_url: str | None = None,
-                                   mcp_servers: list[dict] | None = None) -> str:
+                                   mcp_servers: list[dict] | None = None,
+                                   agent_api_key: str | None = None) -> str:
         """Minimal ~/.config/ankaloop/config.toml for sandbox agents.
 
         Required: ankaloop's built-in default config sets
@@ -366,7 +367,14 @@ class Config:
             json.dumps(p[k] or "") for k in ("api_type", "base_url", "model", "api_key")
         )
         name = "default"
-        lines = [
+        lines = []
+        if agent_api_key:
+            # Keep the same key in env and the durable server config. Some
+            # providers do not reliably preserve create-time env across
+            # process starts or resume; the config is chmod 600, like the
+            # memory and LLM credentials below.
+            lines += ["[server.auth]", "enabled = true", f"api_key = {json.dumps(agent_api_key)}", ""]
+        lines += [
             "[chat]",
             f"api_type = {api_type}",
             f"base_url = {base_url}",
