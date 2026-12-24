@@ -670,7 +670,8 @@ def create_web_router(threads: ThreadService, projects: ProjectService, *,
         thread = threads.get_thread(thread_id)
         if not thread.get("sandbox_id") or thread.get("sandbox_state") != "running":
             raise HTTPException(status_code=409, detail="sandbox not running")
-        sandbox = await threads.runner.provider.connect(thread["sandbox_id"], timeout=60)
+        provider = threads.runner.provider_for(thread)
+        sandbox = await provider.connect(thread["sandbox_id"], timeout=60)
         try:
             content = await sandbox.files_read(f"{session_cwd(thread)}/{path}")
         except Exception as exc:
