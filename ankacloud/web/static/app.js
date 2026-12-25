@@ -1377,8 +1377,10 @@ function msgText(el) {
   return clone.textContent.trim();
 }
 
-/* Speed chips under an answer: one per LLM response inside the turn. The
-   token count is an estimate (chars/3, server-side — the sandbox's stream
+/* Speed chip under an answer. A turn has one measured segment per LLM
+   response (tool calls split them), so a long turn can produce many: show
+   their overall summary and put the per-response breakdown in the tooltip.
+   The token count is an estimate (chars/3, server-side — the sandbox's stream
    carries no usage), hence the "~"; TTFT is first-chunk latency measured by
    the control plane. */
 function fmtTTFT(ms) {
@@ -1392,12 +1394,37 @@ function speedChip(seg) {
   return parts.join(" · ");
 }
 
+function speedSummary(speed) {
+  if (speed.length === 1) return speedChip(speed[0]);
+  // Overall rate: total tokens over total streaming time (TTFT excluded).
+  const tokens = speed.reduce((n, s) => n + (Number(s.tokens) || 0), 0);
+  const span = speed.reduce((n, s) => {
+    const tps = Number(s.tokens_per_second);
+    const tok = Number(s.tokens);
+    return n + (tps > 0 && Number.isFinite(tok) ? tok / tps : 0);
+  }, 0);
+  const tps = span > 0 ? tokens / span
+    : speed.reduce((n, s) => n + (Number(s.tokens_per_second) || 0), 0) / speed.length;
+  const ttfts = speed.map((s) => s.ttft_ms).filter((ms) => ms != null);
+  const parts = [`~${Math.round(tps)} tok/s avg`];
+  if (ttfts.length) {
+    const avg = ttfts.reduce((a, b) => a + b, 0) / ttfts.length;
+    parts.push(`TTFT ${fmtTTFT(avg)} avg`);
+  }
+  parts.push(`${speed.length} responses`);
+  return parts.join(" · ");
+}
+
 function speedEl(speed) {
   if (!Array.isArray(speed) || !speed.length) return null;
   const el = h("span", { class: "speed" });
-  el.textContent = speed.map(speedChip).join(" / ");
-  el.title = "Estimated from streamed characters (~3 chars/token); TTFT is the "
+  el.textContent = speedSummary(speed);
+  const base = "Estimated from streamed characters (~3 chars/token); TTFT is the "
     + "latency to the first token of each response, measured at the control plane.";
+  el.title = speed.length > 1
+    ? `${base}\n\nAverages across ${speed.length} responses; per response:\n`
+      + speed.map((seg, i) => `${i + 1}. ${speedChip(seg)}`).join("\n")
+    : base;
   return el;
 }
 
