@@ -52,6 +52,10 @@ class _TurnStalled(Exception):
     """The prompt stream produced no frame for the whole stall window."""
 
 
+class NotSteerable(RuntimeError):
+    """The thread has no active turn to steer."""
+
+
 class _StreamDropped(PromptError):
     """The sandbox dropped our subscription to a turn that is still running.
 
@@ -440,6 +444,24 @@ class ThreadService:
         task = asyncio.create_task(self._run_turn(thread_id, text, title=naming))
         self._turn_tasks[thread_id] = task
         return self.store.get_thread(thread_id)  # type: ignore[return-value]
+
+    async def steer(self, thread_id: str, text: str) -> dict:
+        """Add an instruction to the thread's running turn; starts no new turn."""
+        thread = self.store.get_thread(thread_id)
+        if thread is None:
+            raise KeyError(thread_id)
+        if thread["archived_at"] is not None:
+            raise ValueError("thread is archived")
+        if not self._lock_for(thread_id).locked():
+            raise NotSteerable("thread is not running a turn")
+        accepted = await self.runner.steer(thread, text)
+        if not accepted:
+            raise NotSteerable("no active turn in the sandbox")
+        turn_id = thread.get("current_turn_id")
+        await self.bus.publish(
+            thread_id=thread_id, turn_id=turn_id, type="user.steered", payload={"content": text}
+        )
+        return {"ok": True, "accepted": True, "turn_id": turn_id}
 
     async def _run_turn(self, thread_id: str, text: str, *, title: bool = True) -> None:
         try:

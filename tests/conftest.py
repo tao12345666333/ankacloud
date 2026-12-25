@@ -183,6 +183,8 @@ class FakeRunner:
         self.recover_results: list[dict | None] = []
         self.recover_calls: list[str] = []
         self.timeline_events: list[dict] = []
+        self.steer_calls: list[tuple[str, str]] = []
+        self.steer_result: bool | Exception = True
         self.store = store
 
     async def _update(self, thread: dict, **fields) -> None:
@@ -209,6 +211,12 @@ class FakeRunner:
 
     async def cancel(self, thread, *, force=False) -> None:
         pass
+
+    async def steer(self, thread, text) -> bool:
+        self.steer_calls.append((thread["id"], text))
+        if isinstance(self.steer_result, Exception):
+            raise self.steer_result
+        return self.steer_result
 
     async def backup_session(self, thread) -> str | None:
         self.backups.append(thread["id"])
