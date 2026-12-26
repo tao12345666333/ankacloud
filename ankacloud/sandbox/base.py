@@ -8,6 +8,7 @@ fake E2B's surface, and the control plane asks for capabilities (see
 ``catalog.py``) before using one.
 """
 
+import shlex
 from typing import Protocol, runtime_checkable
 
 
@@ -112,7 +113,19 @@ class SandboxHandle:
         raise NotImplementedError
 
     async def files_read(self, path: str) -> str:
+        """Read a file, raising FileNotFoundError only when the file is missing."""
         raise NotImplementedError
+
+    async def _read_with_cat(self, path: str, *, sudo: bool = False) -> str:
+        # shortcut: cat distinguishes missing and denied reads only in stderr, use errno when available.
+        prefix = "sudo env " if sudo else ""
+        result = await self.run(f"{prefix}LC_ALL=C cat -- {shlex.quote(path)}", timeout=60)
+        if result.ok:
+            return result.stdout
+        error = result.stderr.strip()
+        if error.startswith("cat:") and error.endswith(": No such file or directory"):
+            raise FileNotFoundError(path)
+        raise RuntimeError(f"reading {path} in {self.sandbox_id} failed: {error}")
 
     async def start_daemon(self, script: str, *, path: str, log_path: str,
                            envs: dict[str, str] | None = None) -> None:

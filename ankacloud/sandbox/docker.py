@@ -318,10 +318,7 @@ class DockerSandbox(SandboxHandle):
             raise RuntimeError(f"writing {path} in {self._name} failed: {result.stderr.strip()}")
 
     async def files_read(self, path: str) -> str:
-        result = await self.run(f"cat {shlex.quote(path)}", timeout=60)
-        if not result.ok:
-            raise RuntimeError(f"reading {path} in {self._name} failed: {result.stderr.strip()}")
-        return result.stdout
+        return await self._read_with_cat(path)
 
     async def start_daemon(self, script: str, *, path: str, log_path: str,
                            envs: dict[str, str] | None = None) -> None:
