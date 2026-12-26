@@ -662,20 +662,24 @@ def create_web_router(threads: ThreadService, projects: ProjectService, *,
 
     @router.get("/api/threads/{thread_id}/files/{path:path}")
     async def read_file(thread_id: str, path: str):
-        _thread_or_404(thread_id)
         from ..runner import session_cwd
 
+        thread = _thread_or_404(thread_id)
         if path.startswith("/") or ".." in path.split("/"):
             raise HTTPException(status_code=400, detail="invalid path")
-        thread = threads.get_thread(thread_id)
         if not thread.get("sandbox_id") or thread.get("sandbox_state") != "running":
             raise HTTPException(status_code=409, detail="sandbox not running")
-        provider = threads.runner.provider_for(thread)
-        sandbox = await provider.connect(thread["sandbox_id"], timeout=60)
+        try:
+            provider = threads.runner.provider_for(thread)
+            sandbox = await provider.connect(thread["sandbox_id"], timeout=60)
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail="sandbox not reachable") from exc
         try:
             content = await sandbox.files_read(f"{session_cwd(thread)}/{path}")
-        except Exception as exc:
+        except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail="file not found") from exc
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail="sandbox file read failed") from exc
         return {"path": path, "content": content}
 
     @router.get("/api/github/status")

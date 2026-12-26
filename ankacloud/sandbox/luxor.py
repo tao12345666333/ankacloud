@@ -169,10 +169,7 @@ class LuxorSandbox(SandboxHandle):
     async def files_read(self, path: str) -> str:
         if self.supports("fs_home") or path.startswith(f"{GUEST_HOME}/"):
             return await self._session.fs.read_text(path)
-        result = await self.run(f"sudo cat {shlex.quote(path)}", timeout=60)
-        if not result.ok:
-            raise FileNotFoundError(path)
-        return result.stdout
+        return await self._read_with_cat(path, sudo=True)
 
     async def start_daemon(self, script: str, *, path: str, log_path: str,
                            envs: dict[str, str] | None = None) -> None:

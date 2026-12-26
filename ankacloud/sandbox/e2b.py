@@ -21,6 +21,11 @@ import time
 from e2b import AsyncSandbox
 from e2b.sandbox.commands.command_handle import CommandExitException
 
+try:
+    from e2b import FileNotFoundException
+except ImportError:  # Older SDKs use a single exception for missing resources.
+    from e2b import NotFoundException as FileNotFoundException
+
 from .base import CommandResult, SandboxHandle
 from .catalog import E2B as SPEC
 
@@ -147,7 +152,10 @@ class E2BSandbox(SandboxHandle):
         await self._sandbox.files.write(path, data)
 
     async def files_read(self, path: str) -> str:
-        content = await self._sandbox.files.read(path)
+        try:
+            content = await self._sandbox.files.read(path)
+        except FileNotFoundException as exc:
+            raise FileNotFoundError(path) from exc
         return content.decode("utf-8", "replace") if isinstance(content, bytes) else content
 
     async def start_daemon(self, script: str, *, path: str, log_path: str,
