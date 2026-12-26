@@ -108,6 +108,11 @@ cannot pause still works (its idle sandboxes are killed and recreated), and one 
 network rules gets project secrets as environment variables instead. The catalogue lives in
 `ankacloud/sandbox/catalog.py` and drives both the runner and the Web UI form.
 
+For an existing thread, `GET /api/threads/{thread_id}/files/{path}` returns **400** for an invalid
+path, **409** if the sandbox is not running and **404** if the provider reports a missing file.
+Connection failures and other read errors, including permission failures, return **502** with
+a short message that omits provider details.
+
 Verified today: **E2B** (cloud and self-hosted), **Luxor**, **Runta**, **GMI Cloud**,
 **InstaBox**, **Tensorlake**, and **Docker** — one local container per thread, the zero-account
 way to try the project. A self-hosted E2B is declared as a custom provider and is presented as unverified,
