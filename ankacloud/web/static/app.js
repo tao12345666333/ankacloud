@@ -1107,7 +1107,7 @@ function boardScroll(direction) {
    Thread view
    ========================================================================== */
 
-const RENDERED_TYPES = ["user.message", "assistant.message", "turn.error", "turn.recovering", "turn.cancelled",
+const RENDERED_TYPES = ["user.message", "user.steered", "assistant.message", "turn.error", "turn.recovering", "turn.cancelled",
   "thread.archived", "thread.titled", "home.reset", "tool", "turn.start", "chunk", "reasoning", "sandbox.setup",
   "thread.skills"];
 // History skips "chunk": it is a token fragment, and the assistant.message at
@@ -1118,7 +1118,7 @@ const RENDERED_TYPES = ["user.message", "assistant.message", "turn.error", "turn
 const HISTORY_TYPES = RENDERED_TYPES.filter((t) => t !== "chunk" && t !== "turn.recovering");
 const LIVE_TYPES = RENDERED_TYPES.filter((t) => t !== "home.reset");
 // A turn is the unit history is windowed by: its user.message starts it.
-const TURN_TYPES = ["user.message", "assistant.message", "turn.error", "turn.recovering", "turn.cancelled",
+const TURN_TYPES = ["user.message", "user.steered", "assistant.message", "turn.error", "turn.recovering", "turn.cancelled",
   "thread.archived", "tool", "turn.start", "reasoning", "sandbox.setup", "thread.skills"];
 // A live event the history already drew (it arrived while the history was
 // loading) must not draw twice; chunks carry no id, so they always draw.
@@ -1360,12 +1360,16 @@ function updateComposer() {
   const cur = state.currentThread || state.threads.find((x) => x.id === state.currentId);
   const archived = !!(cur && cur.archived_at);
   const hasThread = !!state.currentId && state.route.name === "threads";
-  $("send").disabled = state.running || !hasThread || archived;
+  // While a sandbox thread's turn runs, sending steers that turn instead of
+  // being rejected as busy; the in-process Home session has no steer.
+  const canSteer = state.running && state.currentId !== HOME_ID;
+  $("send").disabled = (!canSteer && state.running) || !hasThread || archived;
   $("cancel").hidden = !state.running;
   $("input").disabled = !hasThread || archived;
   const hint = $("composer-hint");
   if (!hasThread) hint.textContent = "";
   else if (archived) hint.textContent = "This thread is archived — it is read-only.";
+  else if (canSteer) hint.textContent = "Agent is working — your message steers this turn; Stop cancels it.";
   else if (state.running) hint.textContent = "Agent is working — you can stop it, or send after it finishes.";
   else hint.textContent = "Enter for newline · ⌘/Ctrl + Enter to send";
 }
@@ -1489,6 +1493,19 @@ function addUserBubble(content, ts, turnId, { replay = false } = {}) {
   wrap.appendChild(footEl({ ts, text: () => content }));
   turnEl.prepend(wrap);
   // A user message starts a new turn: the following events belong to it.
+  state.toolGroup = null;
+  scrollToBottom();
+}
+
+/* A message accepted while the turn was running: it stays inside the same
+   turn, in the place the agent will see it (before the answer it shapes). */
+function addSteerBubble(content, ts, turnId) {
+  const turnEl = ensureTurn(turnId || (state.turn && state.turn.id) || "steer");
+  const wrap = h("div", { class: "turn-steer" });
+  wrap.innerHTML = `<span class="steer-tag">Steer</span><div class="bubble"></div>`;
+  wrap.querySelector(".bubble").textContent = content;
+  wrap.appendChild(footEl({ ts, text: () => content }));
+  insertBeforeAnswer(turnEl, wrap);
   state.toolGroup = null;
   scrollToBottom();
 }
@@ -1668,6 +1685,9 @@ function applyEvent(ev, { replay = false } = {}) {
       addUserBubble(p.content || "", ev.created_at, ev.turn_id, { replay });
       if (!replay && !state.turn) thinkingEl();
       break;
+    case "user.steered":
+      addSteerBubble(p.content || "", ev.created_at, ev.turn_id);
+      break;
     case "turn.start":
       if (state.turn) finishStreaming();
       startStreaming(ev.turn_id);
@@ -1833,6 +1853,22 @@ async function send() {
   const text = $("input").value.trim();
   if (!text || !state.currentId || $("send").disabled) return;
   $("input").value = ""; autosize();
+  if (state.running && state.currentId !== HOME_ID) {
+    // Steer the active turn: no new turn starts and the event stream draws
+    // the accepted message inside the current turn.
+    try {
+      await api(`/api/threads/${state.currentId}/steer`, { method: "POST", body: JSON.stringify({ content: text }) });
+      return;
+    } catch (e) {
+      if (e.status !== 409) {
+        $("input").value = text; autosize();
+        toast(e.message, "error");
+        refreshThreads();
+        return;
+      }
+      // The turn ended between the click and the steer: send it as a message.
+    }
+  }
   const first = text.split(/\s/, 1)[0].split("@", 1)[0];
   const homeReset = state.currentId === HOME_ID && (first === "/clear" || first === "/reset");
   try {
