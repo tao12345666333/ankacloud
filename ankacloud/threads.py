@@ -277,8 +277,11 @@ class ThreadService:
         # ("completed" | "failed" | "cancelled"); build_app points it at the
         # completion notifier.
         self.on_turn_finished: Callable[[str, str, str | None], None] | None = None
-        self._turn_tasks: dict[str, asyncio.Task] = {}
+        # None reserves a turn while send() publishes its user message, before
+        # the worker task can be constructed.
+        self._turn_tasks: dict[str, asyncio.Task | None] = {}
         self._turn_locks: dict[str, asyncio.Lock] = defaultdict_lock()
+        self._ready_events: dict[str, list[dict]] = {}
 
     def _lock_for(self, thread_id: str) -> asyncio.Lock:
         return self._turn_locks[thread_id]
@@ -415,31 +418,40 @@ class ThreadService:
             raise KeyError(thread_id)
         if thread["archived_at"] is not None:
             raise ValueError("thread is archived")
-        lock = self._lock_for(thread_id)
-        if lock.locked():
+        if self._lock_for(thread_id).locked():
             raise RuntimeError("thread is busy running a turn")
+        # Reserve the turn before publishing the user message. The worker's
+        # lock cannot cover this entry window because the task does not exist
+        # yet; the task table closes it and makes a second send fail closed.
+        if thread_id in self._turn_tasks:
+            raise RuntimeError("thread is busy running a turn")
+        self._turn_tasks[thread_id] = None
         # A thread is named by its first turn: that message gets the thread a
         # provisional name before the turn starts, and the model makes the name
         # final when that turn ends. A later turn asks the model only about that
         # same message, so the name it has is the one it keeps; renaming is the
         # user's.
         naming = thread["titles_generated"] == 0
-        self.store.update_thread(thread_id, last_active_at=now())
-        await self.bus.publish(
-            thread_id=thread_id, turn_id=None, type="user.message", payload={"content": text}
-        )
-        if naming:
-            # The completion push is sent when the turn ends, which may be
-            # before any model call answers — or never, if this turn fails.
-            # The message is recorded first: it is what the turn titles from.
-            # Best effort, never a blocker.
-            try:
-                await self.titles.seed(thread_id, text)
-            except Exception:  # noqa: BLE001 — a title is cosmetic
-                logger.warning("seeding a title failed for %s", thread_id, exc_info=True)
-        task = asyncio.create_task(self._run_turn(thread_id, text, title=naming))
-        self._turn_tasks[thread_id] = task
-        return self.store.get_thread(thread_id)  # type: ignore[return-value]
+        try:
+            self.store.update_thread(thread_id, last_active_at=now())
+            await self.bus.publish(
+                thread_id=thread_id, turn_id=None, type="user.message", payload={"content": text}
+            )
+            if naming:
+                # The completion push is sent when the turn ends, which may be
+                # before any model call answers — or never, if this turn fails.
+                # The message is recorded first: it is what the turn titles from.
+                # Best effort, never a blocker.
+                try:
+                    await self.titles.seed(thread_id, text)
+                except Exception:  # noqa: BLE001 — a title is cosmetic
+                    logger.warning("seeding a title failed for %s", thread_id, exc_info=True)
+            task = asyncio.create_task(self._run_turn(thread_id, text, title=naming))
+            self._turn_tasks[thread_id] = task
+            return self.store.get_thread(thread_id)  # type: ignore[return-value]
+        except BaseException:
+            self._turn_tasks.pop(thread_id, None)
+            raise
 
     async def _run_turn(self, thread_id: str, text: str, *, title: bool = True) -> None:
         try:
@@ -450,6 +462,9 @@ class ThreadService:
             # final) is a no-op, and the thread's next turn names it.
             if title:
                 self.titles.schedule(thread_id)
+            if self._turn_tasks.get(thread_id) in (None, asyncio.current_task()):
+                self._turn_tasks.pop(thread_id, None)
+            await self._publish_ready_events(thread_id)
 
     async def _run_turn_inner(self, thread_id: str, text: str) -> None:
         lock = self._lock_for(thread_id)
@@ -523,8 +538,8 @@ class ThreadService:
                     await self._apply_turn_result(thread_id, turn_id, result, thread)
                 else:
                     self.store.update_thread(thread_id, agent_state="idle")
-                    await self.bus.publish(
-                        thread_id=thread_id, turn_id=turn_id, type="turn.cancelled", payload={}
+                    await self._publish_when_ready(
+                        thread_id, turn_id=turn_id, type="turn.cancelled", payload={}
                     )
                     self._turn_finished(thread_id, "cancelled")
                 raise
@@ -625,8 +640,8 @@ class ThreadService:
                     # Per-LLM-response speed (see _SpeedTracker): one entry per
                     # streamed answer segment, rendered under the answer.
                     payload["speed"] = metrics
-                await self.bus.publish(
-                    thread_id=thread_id, turn_id=turn_id, type="assistant.message",
+                await self._publish_when_ready(
+                    thread_id, turn_id=turn_id, type="assistant.message",
                     payload=payload,
                 )
                 self._turn_completed(thread_id, turn_id, full_text)
@@ -636,8 +651,7 @@ class ThreadService:
                 await self.runner.backup_session(thread)
             except Exception:
                 logger.warning("session backup failed", exc_info=True)
-            task = self._turn_tasks.pop(thread_id, None)
-            if task is asyncio.current_task():
+            if self._turn_tasks.get(thread_id) is asyncio.current_task():
                 self._turn_tasks.pop(thread_id, None)
 
     async def _recover_dropped_turn(
@@ -730,8 +744,8 @@ class ThreadService:
                     thread_id=thread_id, turn_id=turn_id,
                     type="turn.complete", payload={"turn_id": turn_id},
                 )
-                await self.bus.publish(
-                    thread_id=thread_id, turn_id=turn_id,
+                await self._publish_when_ready(
+                    thread_id, turn_id=turn_id,
                     type="assistant.message", payload={"content": result.get("response") or ""},
                 )
                 self._turn_completed(thread_id, turn_id, result.get("response") or "")
@@ -744,8 +758,8 @@ class ThreadService:
         elif status == "cancelled":
             self.store.update_thread(thread_id, agent_state="idle", current_turn_id=None)
             if already != "turn.cancelled":
-                await self.bus.publish(
-                    thread_id=thread_id, turn_id=turn_id, type="turn.cancelled", payload={}
+                await self._publish_when_ready(
+                    thread_id, turn_id=turn_id, type="turn.cancelled", payload={}
                 )
         self._turn_finished(thread_id, status or "failed", result.get("error"))
         await self._backup_after_turn(thread)
@@ -760,11 +774,32 @@ class ThreadService:
         ``code`` separates "the turn itself failed" from "we lost the stream and
         could not confirm the outcome", which need different words in the UI.
         """
-        await self.bus.publish(
-            thread_id=thread_id, turn_id=turn_id, type="turn.error",
+        await self._publish_when_ready(
+            thread_id, turn_id=turn_id, type="turn.error",
             payload={"turn_id": turn_id, "error": error, "code": code},
         )
         self._turn_finished(thread_id, "failed", error)
+
+    def _owns_turn_lock(self, thread_id: str) -> bool:
+        lock = self._lock_for(thread_id)
+        return lock.locked() and self._turn_tasks.get(thread_id) is asyncio.current_task()
+
+    async def _publish_when_ready(self, thread_id: str, **event) -> None:
+        """Publish terminal events only after this worker releases its turn.
+
+        A subscriber can send the next message immediately on seeing a terminal
+        event. Defer just that public signal, not the thread's terminal state or
+        any turn work, until both the lock and task registration are gone.
+        Recovery after a restart owns no local task and publishes immediately.
+        """
+        if self._owns_turn_lock(thread_id):
+            self._ready_events.setdefault(thread_id, []).append(event)
+        else:
+            await self.bus.publish(thread_id=thread_id, **event)
+
+    async def _publish_ready_events(self, thread_id: str) -> None:
+        for event in self._ready_events.pop(thread_id, []):
+            await self.bus.publish(thread_id=thread_id, **event)
 
     def _turn_completed(self, thread_id: str, turn_id: str | None, text: str) -> None:
         if self.on_turn_complete is None:

@@ -101,6 +101,14 @@ cannot enumerate their sandboxes are skipped.
 
 Sandboxes are disposable by design: destroying one loses nothing but the time to recreate it.
 
+A turn's terminal events are its readiness signal. The control plane publishes them after the
+worker has finished its backup, released the per-thread lock and unregistered the turn task, so a
+client may send the next message as soon as it observes `assistant.message` (successful completion),
+`turn.error` or `turn.cancelled`. `turn.complete` is the agent stream's completion frame, not the
+readiness signal. Recovery from an interrupted control plane publishes the same readiness events.
+Clients must not treat streaming chunks or a stale `agent_state` snapshot as readiness, and an
+actually running turn still rejects another message with **409**.
+
 ## Sandbox providers
 
 The control plane asks a provider for **capabilities** rather than assuming E2B's. A runtime that
