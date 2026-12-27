@@ -26,7 +26,7 @@ const state = {
   loaded: PAGE_SIZE, showArchived: false, query: "",
   collapsed: new Set(JSON.parse(localStorage.getItem("ankacloud.collapsed") || "[]")),
   currentId: null, currentThread: null,
-  running: false, turn: null, toolGroup: null, lastBubble: null, lastSeq: 0, es: null,
+  running: false, sending: false, turn: null, toolGroup: null, lastBubble: null, lastSeq: 0, es: null,
   scrolledAt: 0, settledAt: 0,
   replayBefore: null, rendered: new Set(),
   // How the sidebar lists threads: grouped under each project, or a flat
@@ -1363,7 +1363,7 @@ function updateComposer() {
   // While a sandbox thread's turn runs, sending steers that turn instead of
   // being rejected as busy; the in-process Home session has no steer.
   const canSteer = state.running && state.currentId !== HOME_ID;
-  $("send").disabled = (!canSteer && state.running) || !hasThread || archived;
+  $("send").disabled = state.sending || (!canSteer && state.running) || !hasThread || archived;
   $("cancel").hidden = !state.running;
   $("input").disabled = !hasThread || archived;
   const hint = $("composer-hint");
@@ -1851,34 +1851,41 @@ function applySandboxRow(p) {
 /* ---------------- composer ---------------- */
 async function send() {
   const text = $("input").value.trim();
-  if (!text || !state.currentId || $("send").disabled) return;
+  if (!text || !state.currentId || state.sending || $("send").disabled) return;
+  state.sending = true;
+  updateComposer();
   $("input").value = ""; autosize();
-  if (state.running && state.currentId !== HOME_ID) {
-    // Steer the active turn: no new turn starts and the event stream draws
-    // the accepted message inside the current turn.
-    try {
-      await api(`/api/threads/${state.currentId}/steer`, { method: "POST", body: JSON.stringify({ content: text }) });
-      return;
-    } catch (e) {
-      if (e.status !== 409) {
-        $("input").value = text; autosize();
-        toast(e.message, "error");
-        refreshThreads();
-        return;
-      }
-      // The turn ended between the click and the steer: send it as a message.
-    }
-  }
-  const first = text.split(/\s/, 1)[0].split("@", 1)[0];
-  const homeReset = state.currentId === HOME_ID && (first === "/clear" || first === "/reset");
   try {
-    await api(`/api/threads/${state.currentId}/messages`, { method: "POST", body: JSON.stringify({ content: text }) });
-    if (!homeReset) { setRunning(true); thinkingEl(); }
-    refreshThreads();
-  } catch (e) {
-    $("input").value = text; autosize();
-    toast(e.status === 409 ? "This thread is busy running a task" : e.message, "error");
-    refreshThreads();
+    if (state.running && state.currentId !== HOME_ID) {
+      // Steer the active turn: no new turn starts and the event stream draws
+      // the accepted message inside the current turn.
+      try {
+        await api(`/api/threads/${state.currentId}/steer`, { method: "POST", body: JSON.stringify({ content: text }) });
+        return;
+      } catch (e) {
+        if (e.status !== 409) {
+          $("input").value = text; autosize();
+          toast(e.message, "error");
+          refreshThreads();
+          return;
+        }
+        // The turn ended between the click and the steer: send it as a message.
+      }
+    }
+    const first = text.split(/\s/, 1)[0].split("@", 1)[0];
+    const homeReset = state.currentId === HOME_ID && (first === "/clear" || first === "/reset");
+    try {
+      await api(`/api/threads/${state.currentId}/messages`, { method: "POST", body: JSON.stringify({ content: text }) });
+      if (!homeReset) { setRunning(true); thinkingEl(); }
+      refreshThreads();
+    } catch (e) {
+      $("input").value = text; autosize();
+      toast(e.status === 409 ? "This thread is busy running a task" : e.message, "error");
+      refreshThreads();
+    }
+  } finally {
+    state.sending = false;
+    updateComposer();
   }
 }
 
