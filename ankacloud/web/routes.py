@@ -14,6 +14,7 @@ from starlette.background import BackgroundTask
 
 from ..github.apps import GitHubReposUnavailable, import_projects
 from ..mcp import McpError, McpService, mask_mcp_server
+from ..memory.probe import check_memory_callback
 from ..projects import ProjectError, ProjectService, mask_env
 from ..providers import ProviderError, ProviderService, mask_provider
 from ..runner import SteerUnavailable, SteerUnsupported
@@ -225,7 +226,8 @@ def _mcp_routes(router: APIRouter, mcp: McpService) -> None:
 
 def _settings_routes(router: APIRouter, settings: SettingsService,
                      telegram: "TelegramChannel | None",
-                     notifier: "CompletionNotifier | None" = None) -> None:
+                     notifier: "CompletionNotifier | None" = None,
+                     http_client: httpx.AsyncClient | None = None) -> None:
     """Settings the Web UI owns (stored in SQLite, env as the fallback)."""
 
     def status() -> dict:
@@ -258,6 +260,18 @@ def _settings_routes(router: APIRouter, settings: SettingsService,
             return settings.save_memory(body or {})
         except SettingsError as exc:
             raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+
+    @router.post("/api/settings/memory/check")
+    async def check_memory_callback_settings() -> dict:
+        """Probe the configured memory callback (health + auth) without secrets."""
+        client = http_client or httpx.AsyncClient(timeout=httpx.Timeout(15.0))
+        try:
+            return await check_memory_callback(
+                settings.memory_public_url(), client=client,
+                has_token=bool(settings.memory_token()))
+        finally:
+            if http_client is None:
+                await client.aclose()
 
     @router.post("/api/settings/telegram/check")
     async def check_telegram_token(body: dict | None = None) -> dict:
@@ -622,7 +636,7 @@ def create_web_router(threads: ThreadService, projects: ProjectService, *,
         _mcp_routes(router, mcp)
 
     if settings is not None:
-        _settings_routes(router, settings, telegram, notifier)
+        _settings_routes(router, settings, telegram, notifier, http_client)
 
     @router.get("/api/threads/{thread_id}/events")
     async def events(thread_id: str, after_seq: int = 0, limit: int = 1000,

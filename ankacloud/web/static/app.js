@@ -3587,9 +3587,31 @@ async function renderSecuritySettings(pane, meta) {
   };
   memToken.oninput = syncHint;
   syncHint();
+  const memCheckOut = h("div", { class: "help" });
+  const memCheck = h("button", { class: "btn btn-ghost", type: "button", text: "Check callback" });
+  memCheck.onclick = async () => {
+    memCheck.disabled = true;
+    memErr.textContent = "";
+    memCheckOut.textContent = "Checking the memory callback…";
+    try {
+      const res = await api("/api/settings/memory/check", { method: "POST" });
+      if (res.ok) {
+        memCheckOut.textContent = `Reachable: ${res.url} — ${res.detail}`;
+        toast("Memory callback OK");
+      } else {
+        memCheckOut.textContent = "";
+        memErr.textContent = `Memory callback check failed: ${res.error}`;
+        toast("Memory callback check failed", "error");
+      }
+    } catch (e) {
+      memCheckOut.textContent = "";
+      memErr.textContent = e.message;
+    } finally { memCheck.disabled = false; }
+  };
   const memSave = h("button", { class: "btn btn-primary", type: "button", text: "Save memory settings" });
   memSave.onclick = async () => {
     memErr.textContent = "";
+    memCheckOut.textContent = "";
     const body = { public_url: publicUrl.value.trim(), memory_public_url: memoryUrl.value.trim() };
     // a blank secret keeps the stored one (the placeholder already says so)
     if (memToken.value.trim()) body.token = memToken.value.trim();
@@ -3625,8 +3647,8 @@ async function renderSecuritySettings(pane, meta) {
         h("div", { class: "help", text: "How this control plane is reachable from the internet (OAuth callbacks and commit trailers also use it)." })),
       h("div", { class: "field" }, h("label", { text: "Memory API URL" }), memoryUrl,
         h("div", { class: "help", text: "Only when sandboxes reach the memory API somewhere other than the public URL." })),
-      memHint, memErr,
-      h("div", { class: "row" }, memSave, mem ? memClear : null)),
+      memHint, memErr, memCheckOut,
+      h("div", { class: "row" }, memSave, memCheck, mem ? memClear : null)),
     card("Control plane", null,
       h("div", { class: "list-row" },
         h("div", { class: "lr-main" },
