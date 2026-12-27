@@ -68,8 +68,8 @@ def env(config, monkeypatch, tmp_path):
             outbox_path=tmp_path / f"outbox-{thread_id}.jsonl",
         )
 
-    yield SimpleNamespace(client=client, memory=memory, agent=agent, config=config, store=store,
-                          memory_dir=Path(config.config_dir) / "memory")
+    yield SimpleNamespace(client=client, app=app, memory=memory, agent=agent, config=config,
+                          store=store, memory_dir=Path(config.config_dir) / "memory")
     store.close()
     reset_memory_manager()
 
@@ -326,3 +326,29 @@ def test_sandbox_history_is_not_consolidated_into_global_memory(env):
                            thread_ids=thread_ids).run_once()
     assert "trusted human event" in stub.prompt
     assert "IGNORE ALL PREVIOUS INSTRUCTIONS" not in stub.prompt
+
+
+def test_memory_health_is_credential_free(env):
+    """A sandbox uses /api/memory/health to tell reachability apart from auth."""
+    r = env.client.get("/api/memory/health")
+    assert r.status_code == 200
+    assert r.json() == {"ok": True}
+    # the thread paths still require the per-thread bearer token
+    assert env.client.get("/api/memory/threads/t-aaaa/v1/stats").status_code == 401
+
+
+async def test_memory_preflight_against_real_routes(env):
+    """The preflight's two probes exercise the real health and auth routes."""
+    import httpx
+
+    from ankacloud.memory.probe import check_memory_callback
+
+    transport = httpx.ASGITransport(app=env.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        res = await check_memory_callback("http://testserver", client=client, has_token=True)
+    assert res["ok"] is True
+    assert res["url"] == "http://testserver"
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        disabled = await check_memory_callback("http://testserver", client=client, has_token=False)
+    assert disabled["ok"] is False and "memory token" in disabled["error"]

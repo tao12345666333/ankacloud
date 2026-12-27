@@ -72,6 +72,7 @@ def test_web_api_and_auth(tmp_path, monkeypatch):
 
     # auth enforced on web api
     assert client.get("/api/threads").status_code == 401
+    assert client.post("/api/settings/memory/check").status_code == 401
     # only the memory API is exempt, by path segment — not /api/memory*
     assert client.get("/api/memoryx/y").status_code == 401
     r = client.get("/api/threads", headers=h)
@@ -515,5 +516,44 @@ def test_thread_file_read_errors(tmp_path, monkeypatch, stage, error, status, de
         r = client.get(f"/api/threads/{tid}/files/notes.txt")
         assert r.status_code == status
         assert r.json() == {"detail": detail}
+    finally:
+        reset()
+
+
+def test_memory_callback_check_route_passes_configured_url_and_masks_nothing(tmp_path, monkeypatch):
+    client, reset = _client(tmp_path, monkeypatch)
+    try:
+        captured = {}
+
+        async def fake_check(url, *, has_token):
+            captured.update(url=url, has_token=has_token)
+            return {"ok": True, "url": "https://mem.example",
+                    "detail": "memory callback reachable (HTTP 200) and authentication enforced (HTTP 401)"}
+
+        monkeypatch.setattr("ankacloud.web.routes.check_memory_callback", fake_check)
+        r = client.put("/api/settings/memory", json={
+            "token": "k" * 32, "memory_public_url": "https://mem.example"})
+        assert r.status_code == 200, r.text
+        r = client.post("/api/settings/memory/check")
+        assert r.status_code == 200, r.text
+        assert r.json()["ok"] is True
+        assert captured == {"url": "https://mem.example", "has_token": True}
+        assert "k" * 32 not in r.text
+
+        # Unsaved form values are what gets checked, like the Telegram check.
+        r = client.post("/api/settings/memory/check", json={
+            "public_url": "https://public.example",
+            "memory_public_url": "https://unsaved.example/",
+        })
+        assert r.status_code == 200, r.text
+        assert captured == {"url": "https://unsaved.example", "has_token": True}
+
+        r = client.put("/api/settings/memory", json={"token": None})
+        assert r.status_code == 200, r.text
+        restored = client.post("/api/settings/memory/check", json={
+            "memory_public_url": "", "public_url": "https://public.example",
+            "token": "new-token"})
+        assert restored.status_code == 200
+        assert captured == {"url": "https://public.example", "has_token": True}
     finally:
         reset()

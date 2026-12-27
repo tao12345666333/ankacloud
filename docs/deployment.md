@@ -126,7 +126,10 @@ set `ANKACLOUD_MEMORY_PUBLIC_URL` separately.
   plane. The real GitHub token is injected by the provider's egress proxy, not passed into the
   sandbox.
 - **Memory API**: each sandbox only holds `HMAC(token, thread_id)` and only reaches its own
-  thread's scope.
+  thread's scope. `GET /api/memory/health` is a credential-free reachability probe; Settings →
+  Security → **Check callback** tests the callback's health and auth paths without sending
+  secrets. For a control plane running in one sandbox with agents in another, see the
+  [self-hosted E2B recipe](configuration.md#self-hosted-e2b-control-plane-in-one-sandbox-agents-in-another).
 
 ## Backup and migration
 

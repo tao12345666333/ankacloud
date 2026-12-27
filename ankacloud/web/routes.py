@@ -14,6 +14,7 @@ from starlette.background import BackgroundTask
 
 from ..github.apps import GitHubReposUnavailable, import_projects
 from ..mcp import McpError, McpService, mask_mcp_server
+from ..memory.probe import check_memory_callback
 from ..projects import ProjectError, ProjectService, mask_env
 from ..providers import ProviderError, ProviderService, mask_provider
 from ..runner import SteerUnavailable, SteerUnsupported
@@ -258,6 +259,27 @@ def _settings_routes(router: APIRouter, settings: SettingsService,
             return settings.save_memory(body or {})
         except SettingsError as exc:
             raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+
+    @router.post("/api/settings/memory/check")
+    async def check_memory_callback_settings(body: dict | None = None) -> dict:
+        """Probe the memory callback (health + auth) without secrets.
+
+        Optional unsaved form values (``public_url``, ``memory_public_url`` and
+        ``token``) are accepted like the Telegram/Notifications checks; an
+        absent field falls back to the stored setting.
+        """
+        body = body or {}
+        public = body.get("public_url")
+        if not isinstance(public, str):
+            public = settings.public_url()
+        memory = body.get("memory_public_url")
+        if not isinstance(memory, str):
+            memory = settings.memory_public_url()
+        token = body.get("token")
+        has_token = bool(settings.memory_token()) or (
+            isinstance(token, str) and bool(token.strip()))
+        url = memory.strip().rstrip("/") or public.strip().rstrip("/")
+        return await check_memory_callback(url, has_token=has_token)
 
     @router.post("/api/settings/telegram/check")
     async def check_telegram_token(body: dict | None = None) -> dict:

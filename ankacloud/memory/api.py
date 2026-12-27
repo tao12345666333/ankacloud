@@ -82,6 +82,20 @@ ThreadLookup = Callable[[str], "dict | None"]
 
 def create_memory_router(config: Config, memory: MemoryManager,
                          thread_lookup: ThreadLookup | None = None) -> APIRouter:
+    root = APIRouter(tags=["memory"])
+
+    @root.get("/api/memory/health")
+    async def memory_health() -> dict:
+        """Credential-free reachability check for the memory callback URL.
+
+        It answers before authentication on purpose: a sandbox can probe this
+        path to distinguish "the control plane is not reachable from here"
+        (transport error, proxy 403, redirect) from "the memory API requires
+        authentication" (401 on any thread path). It exposes no data and does
+        not depend on ANKACLOUD_MEMORY_TOKEN being set.
+        """
+        return {"ok": True}
+
     router = APIRouter(prefix="/api/memory/threads/{thread_id}/v1", tags=["memory"])
     global_store = memory.user_store
 
@@ -300,4 +314,5 @@ def create_memory_router(config: Config, memory: MemoryManager,
         return {"user": global_store.get_stats(),
                 "thread": {"has_long_term": path.exists(), "long_term_size": path.stat().st_size if path.exists() else 0}}
 
-    return router
+    root.include_router(router)
+    return root

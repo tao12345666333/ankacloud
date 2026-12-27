@@ -479,14 +479,17 @@ class ThreadService:
         try:
             await self._run_turn_inner(thread_id, text)
         finally:
+            if self._turn_tasks.get(thread_id) in (None, asyncio.current_task()):
+                self._turn_tasks.pop(thread_id, None)
+            # Publish the deferred terminal events (assistant.message) before
+            # scheduling the title: the title task reads that answer from the
+            # event log, and scheduling first lets it run before the row exists.
+            await self._publish_ready_events(thread_id)
             # A naming turn generates the title once it ends; a turn that finds
             # nothing to name (a failed turn before the answer, a title already
             # final) is a no-op, and the thread's next turn names it.
             if title:
                 self.titles.schedule(thread_id)
-            if self._turn_tasks.get(thread_id) in (None, asyncio.current_task()):
-                self._turn_tasks.pop(thread_id, None)
-            await self._publish_ready_events(thread_id)
 
     async def _run_turn_inner(self, thread_id: str, text: str) -> None:
         lock = self._lock_for(thread_id)

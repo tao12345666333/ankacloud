@@ -50,7 +50,7 @@ Two consequences worth knowing:
 | Settings → **Telegram** | Channel bot token and the allowlist of user ids |
 | Settings → **Notifications** | The separate "thread finished" bot token and chat ids |
 | Settings → **Memory & persona** | MEMORY.md / SOUL.md / IDENTITY.md and facts |
-| Settings → **Security** | The memory API token (HMAC), the public URL, and this browser's Web API token |
+| Settings → **Security** | The memory API token (HMAC), the public / Memory API URLs (with a **Check callback** preflight), and this browser's Web API token |
 | Settings → **GitHub** | "Connect GitHub" (GitHub App OAuth), repository picker |
 
 ## Environment reference
@@ -108,6 +108,12 @@ A sandbox receives only `HMAC(token, thread_id)`: it can read its own thread's n
 MEMORY.md/facts and the persona (read-only), and write only into its own namespace. It cannot read
 the event log of other threads, and the token stops working once the thread is archived.
 
+`GET /api/memory/health` is an unauthenticated reachability probe (no data and no token
+required); every thread path still answers `401` without a valid bearer token. Settings →
+Security → **Check callback** (`POST /api/settings/memory/check`) checks both from the control
+plane and returns a sanitized error when the callback URL is not reachable or its query string
+carries credentials.
+
 ### Telegram
 
 | Variable | Default | Meaning |
@@ -147,6 +153,58 @@ Only needed when you are not configuring E2B as a provider row in the UI.
 | `E2B_DOMAIN` | empty | Self-hosted E2B domain (empty = E2B cloud) |
 | `E2B_TEMPLATE` | empty | Template name; its build fixes the machine size (`deploy/template/build.py`) |
 | `E2B_USE_CUSTOM_TEMPLATE` | `0` | `1` only when the template's start command already runs `anka serve`. Note that a start command does not receive the sandbox envs (including its `ANKA_API_KEY`), so such a server comes up unauthenticated — prefer `0`. |
+
+### Self-hosted E2B: control plane in one sandbox, agents in another
+
+When the control plane itself runs in a sandbox and creates agent sandboxes on the same or
+another provider, provider pings and agent creation can work while memory writes still fail: the
+agent has to reach the control plane's memory callback over a public URL.
+
+1. **Use a custom E2B provider for a self-hosted endpoint.** Save a provider based on E2B with the
+   custom/unverified option (API `{"kind": "e2b", "custom": true, ...}`, stored as `custom:e2b`).
+   A verified `e2b` provider intentionally pins the official endpoint: its domain is read-only
+   and a saved replacement is ignored. Only `custom:e2b` stores and uses `domain` for a
+   self-hosted E2B.
+2. **Make the control-plane port publicly reachable.** Listen on `ANKACLOUD_HOST=0.0.0.0` and
+   publish the port through the provider. Preview proxies may require their own traffic token;
+   for an E2B-style provider that is the sandbox create option
+   `network={"allow_public_traffic": True}` (the legacy `secure=False` option does not disable
+   preview traffic tokens). Public reachability and application authentication are separate
+   layers: allowing public traffic only lets a request reach the control plane, where the memory
+   API still requires its bearer token.
+3. **Set the memory callback URL explicitly.** In Settings → Security → Memory API set the HMAC
+   token and **Memory API URL** (or set `ANKACLOUD_MEMORY_PUBLIC_URL`) to the public
+   control-plane URL, e.g. `https://<control-plane-port>-<sandbox-id>.provider.example`. It wins
+   over `ANKACLOUD_PUBLIC_URL`, which may be a private UI address. Never embed a provider traffic
+   token or the memory token in the URL: sandboxes send only the per-thread
+   `Authorization: Bearer HMAC(token, thread_id)` header, and the memory client has no custom
+   header option, so the callback URL itself must be credential-free.
+4. **Run the settings preflight.** Settings → Security → **Check callback**
+   (`POST /api/settings/memory/check`) makes two credential-free requests from the control plane:
+   `GET /api/memory/health` must answer `200 {"ok": true}`, and an unauthenticated thread path
+   (`GET /api/memory/threads/preflight/v1/stats`) must answer `401`. The check takes the form's
+   current (possibly unsaved) public URL, Memory API URL and token presence, so it can be run
+   before saving; it refuses loopback/unspecified hosts (this control plane testing itself is not
+   reachable from another sandbox) and reports only status codes, without response bodies. URLs
+   carrying userinfo or a query string/fragment are rejected both by the preflight and by the
+   settings save, so tokens are never embedded in a URL or echoed in an error. Run it before
+   creating threads; a `403` means the preview port still requires a provider traffic token, and
+   a connection error means the port is not published or the URL is wrong.
+5. **Check from an agent sandbox without credentials.** If the control plane cannot reach its own
+   public URL (NAT hairpin) or you want to confirm the sandbox's view, run this inside another
+   sandbox on the same provider:
+
+   ```bash
+   curl -sS -o /dev/null -w '%{http_code}\n' \
+     "$ANKACLOUD_MEMORY_PUBLIC_URL/api/memory/health"                      # expect 200
+   curl -sS -o /dev/null -w '%{http_code}\n' \
+     "$ANKACLOUD_MEMORY_PUBLIC_URL/api/memory/threads/preflight/v1/stats" # expect 401
+   ```
+
+   `200` on the health path proves public reachability; `401` on the thread path proves the
+   application's memory authentication is in front of it.
+
+See [deployment](deployment.md#making-it-reachable) for the general reachability options.
 
 ### InstaBox specifics
 
