@@ -16,6 +16,7 @@ from ..github.apps import GitHubReposUnavailable, import_projects
 from ..mcp import McpError, McpService, mask_mcp_server
 from ..projects import ProjectError, ProjectService, mask_env
 from ..providers import ProviderError, ProviderService, mask_provider
+from ..runner import SteerUnavailable, SteerUnsupported
 from ..sandbox.providers import (
     SandboxProviderError,
     SandboxProviderService,
@@ -25,7 +26,7 @@ from ..sandbox.catalog import catalog
 from ..sandbox.settings import SandboxSettings
 from ..settings import SettingsError, SettingsService
 from ..skills import SkillError, SkillService
-from ..threads import ThreadService
+from ..threads import NotSteerable, ThreadService
 
 if TYPE_CHECKING:
     from ..channels.notify import CompletionNotifier
@@ -470,6 +471,27 @@ def create_web_router(threads: ThreadService, projects: ProjectService, *,
         except (RuntimeError, ValueError) as exc:
             # RuntimeError: busy turn; ValueError: archived thread
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @router.post("/api/threads/{thread_id}/steer")
+    async def steer_thread(thread_id: str, body: dict) -> dict:
+        """Add an instruction to the thread's running turn (no new turn)."""
+        _session_or_404(thread_id)
+        content = (body or {}).get("content", "").strip()
+        if not content:
+            raise HTTPException(status_code=400, detail="content is required")
+        if home is not None and thread_id == HOME_ID:
+            raise HTTPException(status_code=400,
+                                detail="steering is not supported for the home session")
+        try:
+            return await threads.steer(thread_id, content)
+        except NotSteerable as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except SteerUnsupported as exc:
+            raise HTTPException(status_code=501, detail=str(exc)) from exc
+        except SteerUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @router.post("/api/threads/{thread_id}/cancel")
     async def cancel(thread_id: str, body: dict | None = None) -> dict:

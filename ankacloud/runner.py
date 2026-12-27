@@ -41,6 +41,22 @@ SESSION_FILE = "/home/user/.config/ankaloop/sessions/{session_id}.json"
 STREAM_TIMEOUT = httpx.Timeout(30.0, read=None)
 
 
+class SteerUnsupported(RuntimeError):
+    """The sandbox's ankaloop server has no steer endpoint (older release)."""
+
+
+class SteerUnavailable(RuntimeError):
+    """The thread's sandbox cannot take a steer right now."""
+
+
+def _error_detail(resp: httpx.Response):
+    """The ``detail`` field of an ankaloop error response, or None."""
+    try:
+        return resp.json().get("detail")
+    except Exception:
+        return None
+
+
 def session_cwd(thread: dict) -> str:
     """Per-thread session cwd: the repo when one is attached, else $HOME."""
     if thread.get("project_id") or thread.get("repo_url"):
@@ -771,6 +787,45 @@ class AgentRunner:
         async with AnkaloopClient.remote(sandbox.agent_url, api_key=api_key, headers=headers) as client:
             session = await client.get_session(thread["id"])
             await session.cancel(force=force)
+
+    async def steer(self, thread: dict, text: str) -> bool:
+        """Add an instruction to the thread's running turn (ankaloop steer).
+
+        Contract (ankaloop server): ``POST /api/v1/sessions/{id}/steer`` with
+        ``{"content": ...}`` returns ``{"accepted": bool}``; a 404 without a
+        ``SESSION_NOT_FOUND`` code means the sandbox's ankaloop predates the
+        route. The turn keeps running; the sandbox appends the instruction as
+        a user message at the next LLM request boundary. Never creates a
+        sandbox: steering only applies to a turn that is already running.
+        """
+        self._refresh_sandbox_fields(thread)
+        api_key = thread.get("sandbox_api_key") or ""
+        sandbox = None
+        if thread.get("sandbox_id") and thread.get("sandbox_state") in ("running", "paused"):
+            sandbox = await self._connect_or_lose(thread)
+        if sandbox is None:
+            raise SteerUnavailable("sandbox is not running")
+        await self._ensure_agent_url(sandbox, thread, reused=True)
+        headers = {"Authorization": f"Bearer {api_key}", **sandbox.traffic_headers}
+        url = f"{sandbox.agent_url}/api/v1/sessions/{thread['id']}/steer"
+        try:
+            async with httpx.AsyncClient(timeout=30) as client:
+                resp = await client.post(url, json={"content": text}, headers=headers)
+        except Exception as exc:
+            raise SteerUnavailable(f"sandbox unreachable: {exc}") from exc
+        if resp.status_code == 404:
+            detail = _error_detail(resp)
+            if isinstance(detail, dict) and detail.get("code") == "SESSION_NOT_FOUND":
+                raise SteerUnavailable("session not found in sandbox")
+            # FastAPI's unknown-route 404: this sandbox's ankaloop predates steer.
+            raise SteerUnsupported("sandbox ankaloop does not support steering")
+        if resp.status_code == 400:
+            detail = _error_detail(resp)
+            message = detail.get("error") if isinstance(detail, dict) else detail
+            raise ValueError(message or "steer message rejected")
+        if resp.status_code >= 400:
+            raise SteerUnavailable(f"sandbox steering failed (HTTP {resp.status_code})")
+        return bool(resp.json().get("accepted"))
 
     async def recover_turn(self, thread: dict, turn_id: str, *,
                            allow_create: bool = True) -> dict | None:
