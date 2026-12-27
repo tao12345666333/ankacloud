@@ -122,6 +122,25 @@ async def test_preflight_reports_disabled_memory_api():
     assert "disabled" in res["error"]
 
 
+@pytest.mark.parametrize("url", [
+    "http://127.0.0.1:8000", "http://localhost:8000", "http://[::1]:8000",
+    "http://0.0.0.0:8000", "http://[::]:8000",
+])
+async def test_preflight_rejects_loopback_callback_urls(url):
+    called = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal called
+        called = True
+        return httpx.Response(200, json={"ok": True})
+
+    async with _client(handler) as client:
+        res = await check_memory_callback(url, client=client, has_token=True)
+    assert res["ok"] is False
+    assert "loopback" in res["error"]
+    assert called is False
+
+
 @pytest.mark.parametrize("url,has_token,message", [
     ("https://cb.example", False, "memory token"),
     ("", True, "no valid memory callback URL"),

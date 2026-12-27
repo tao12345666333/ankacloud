@@ -225,6 +225,11 @@ class SettingsService:
             url = value.strip().rstrip("/")
             if not url.startswith(("http://", "https://")):
                 raise SettingsError(400, f"{key} must start with http:// or https://")
+            from .memory.probe import url_has_credentials
+
+            if url_has_credentials(url):
+                raise SettingsError(400, f"{key} must not include credentials or a "
+                                         "query string/fragment")
             self.store.set_setting(key, url)
         return self.memory()
 

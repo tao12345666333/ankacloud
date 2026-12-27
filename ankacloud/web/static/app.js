@@ -3587,20 +3587,23 @@ async function renderSecuritySettings(pane, meta) {
   };
   memToken.oninput = syncHint;
   syncHint();
-  const memCheckOut = h("div", { class: "help" });
+  const memCheckOut = h("div", { class: "hint" });
   const memCheck = h("button", { class: "btn btn-ghost", type: "button", text: "Check callback" });
   memCheck.onclick = async () => {
     memCheck.disabled = true;
     memErr.textContent = "";
     memCheckOut.textContent = "Checking the memory callback…";
     try {
-      const res = await api("/api/settings/memory/check", { method: "POST" });
+      // Check the form's current (possibly unsaved) values, not the stored ones.
+      const payload = { public_url: publicUrl.value.trim(), memory_public_url: memoryUrl.value.trim() };
+      if (memToken.value.trim()) payload.token = memToken.value.trim();
+      const res = await api("/api/settings/memory/check", { method: "POST", body: JSON.stringify(payload) });
       if (res.ok) {
         memCheckOut.textContent = `Reachable: ${res.url} — ${res.detail}`;
         toast("Memory callback OK");
       } else {
         memCheckOut.textContent = "";
-        memErr.textContent = `Memory callback check failed: ${res.error}`;
+        memErr.textContent = `Memory callback check failed${res.url ? ` (${res.url})` : ""}: ${res.error}`;
         toast("Memory callback check failed", "error");
       }
     } catch (e) {
@@ -3648,7 +3651,7 @@ async function renderSecuritySettings(pane, meta) {
       h("div", { class: "field" }, h("label", { text: "Memory API URL" }), memoryUrl,
         h("div", { class: "help", text: "Only when sandboxes reach the memory API somewhere other than the public URL." })),
       memHint, memErr, memCheckOut,
-      h("div", { class: "row" }, memSave, memCheck, mem ? memClear : null)),
+      h("div", { class: "row", style: "flex-wrap: wrap" }, memSave, memCheck, mem ? memClear : null)),
     card("Control plane", null,
       h("div", { class: "list-row" },
         h("div", { class: "lr-main" },

@@ -17,6 +17,7 @@ error message.
 
 from __future__ import annotations
 
+import ipaddress
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
@@ -45,13 +46,30 @@ def sanitize_callback_url(url: str) -> str:
     return urlunsplit((parts.scheme.lower(), netloc, parts.path.rstrip("/"), "", ""))
 
 
-def _has_embedding(url: str) -> bool:
-    """Whether the configured URL carries credentials or query/fragment."""
+def url_has_credentials(url: str) -> bool:
+    """Whether a URL carries userinfo, a query string or a fragment."""
     try:
         parts = urlsplit((url or "").strip())
     except ValueError:
         return False
     return bool(parts.username or parts.password or parts.query or parts.fragment)
+
+
+def _is_loopback(url: str) -> bool:
+    """Whether the URL points at this control plane itself (loopback/unspecified)."""
+    try:
+        host = (urlsplit((url or "").strip()).hostname or "").strip("[]").lower()
+    except ValueError:
+        return False
+    if not host:
+        return False
+    if host == "localhost":
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_loopback or ip.is_unspecified
 
 
 def _error(message: str, url: str, status: int | None = None) -> dict:
@@ -61,8 +79,8 @@ def _error(message: str, url: str, status: int | None = None) -> dict:
     return out
 
 
-async def check_memory_callback(url: str, *, client: httpx.AsyncClient,
-                                has_token: bool) -> dict:
+async def check_memory_callback(url: str, *, has_token: bool,
+                                client: httpx.AsyncClient | None = None) -> dict:
     base = sanitize_callback_url(url)
     if not has_token:
         return {"ok": False, "url": base,
@@ -70,9 +88,25 @@ async def check_memory_callback(url: str, *, client: httpx.AsyncClient,
     if not base:
         return {"ok": False, "url": "",
                 "error": "no valid memory callback URL configured (set Public URL or Memory API URL)"}
-    if _has_embedding(url):
+    if url_has_credentials(url):
         return _error("memory callback URL must not include credentials or a "
                       "query string/fragment", base)
+    if _is_loopback(url):
+        return _error("memory callback URL points at loopback/unspecified host; "
+                      "sandboxes in other networks cannot reach it — use the "
+                      "control plane's public URL", base)
+
+    own_client = client is None
+    if client is None:
+        client = httpx.AsyncClient(timeout=httpx.Timeout(15.0))
+    try:
+        return await _probe(client, base)
+    finally:
+        if own_client:
+            await client.aclose()
+
+
+async def _probe(client: httpx.AsyncClient, base: str) -> dict:
 
     try:
         health = await client.get(base + HEALTH_PATH, timeout=PROBE_TIMEOUT,

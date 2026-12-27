@@ -111,6 +111,14 @@ def test_memory_urls_are_validated_and_normalized(store):
     assert service.memory_public_url() == "https://mem.example.com"
     with pytest.raises(SettingsError):
         service.save_memory({"public_url": "ankacloud.example.com"})
+    # credentials / query strings are refused at save time too, so they can
+    # never reach a sandbox's config.toml without running preflight first
+    for bad in ("https://user:pass@ankacloud.example.com",
+                "https://ankacloud.example.com/?token=secret",
+                "https://ankacloud.example.com/#frag"):
+        with pytest.raises(SettingsError):
+            service.save_memory({"memory_public_url": bad})
+    assert service.memory_public_url() == "https://mem.example.com"
 
 
 def test_thread_memory_token_is_per_thread_hmac(store):

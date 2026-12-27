@@ -525,7 +525,7 @@ def test_memory_callback_check_route_passes_configured_url_and_masks_nothing(tmp
     try:
         captured = {}
 
-        async def fake_check(url, *, client, has_token):
+        async def fake_check(url, *, has_token):
             captured.update(url=url, has_token=has_token)
             return {"ok": True, "url": "https://mem.example",
                     "detail": "memory callback reachable (HTTP 200) and authentication enforced (HTTP 401)"}
@@ -539,5 +539,21 @@ def test_memory_callback_check_route_passes_configured_url_and_masks_nothing(tmp
         assert r.json()["ok"] is True
         assert captured == {"url": "https://mem.example", "has_token": True}
         assert "k" * 32 not in r.text
+
+        # Unsaved form values are what gets checked, like the Telegram check.
+        r = client.post("/api/settings/memory/check", json={
+            "public_url": "https://public.example",
+            "memory_public_url": "https://unsaved.example/",
+        })
+        assert r.status_code == 200, r.text
+        assert captured == {"url": "https://unsaved.example", "has_token": True}
+
+        r = client.put("/api/settings/memory", json={"token": None})
+        assert r.status_code == 200, r.text
+        restored = client.post("/api/settings/memory/check", json={
+            "memory_public_url": "", "public_url": "https://public.example",
+            "token": "new-token"})
+        assert restored.status_code == 200
+        assert captured == {"url": "https://public.example", "has_token": True}
     finally:
         reset()

@@ -182,11 +182,14 @@ agent has to reach the control plane's memory callback over a public URL.
 4. **Run the settings preflight.** Settings → Security → **Check callback**
    (`POST /api/settings/memory/check`) makes two credential-free requests from the control plane:
    `GET /api/memory/health` must answer `200 {"ok": true}`, and an unauthenticated thread path
-   (`GET /api/memory/threads/preflight/v1/stats`) must answer `401`. It reports only status codes
-   and drops userinfo/query strings from the URL, so tokens are never logged or echoed in an
-   error. Run it before creating threads; a `403` means the preview port still requires a
-   provider traffic token, and a connection error means the port is not published or the URL is
-   wrong.
+   (`GET /api/memory/threads/preflight/v1/stats`) must answer `401`. The check takes the form's
+   current (possibly unsaved) public URL, Memory API URL and token presence, so it can be run
+   before saving; it refuses loopback/unspecified hosts (this control plane testing itself is not
+   reachable from another sandbox) and reports only status codes, without response bodies. URLs
+   carrying userinfo or a query string/fragment are rejected both by the preflight and by the
+   settings save, so tokens are never embedded in a URL or echoed in an error. Run it before
+   creating threads; a `403` means the preview port still requires a provider traffic token, and
+   a connection error means the port is not published or the URL is wrong.
 5. **Check from an agent sandbox without credentials.** If the control plane cannot reach its own
    public URL (NAT hairpin) or you want to confirm the sandbox's view, run this inside another
    sandbox on the same provider:

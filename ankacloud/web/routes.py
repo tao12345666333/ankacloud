@@ -226,8 +226,7 @@ def _mcp_routes(router: APIRouter, mcp: McpService) -> None:
 
 def _settings_routes(router: APIRouter, settings: SettingsService,
                      telegram: "TelegramChannel | None",
-                     notifier: "CompletionNotifier | None" = None,
-                     http_client: httpx.AsyncClient | None = None) -> None:
+                     notifier: "CompletionNotifier | None" = None) -> None:
     """Settings the Web UI owns (stored in SQLite, env as the fallback)."""
 
     def status() -> dict:
@@ -262,16 +261,25 @@ def _settings_routes(router: APIRouter, settings: SettingsService,
             raise HTTPException(status_code=exc.status, detail=exc.detail) from None
 
     @router.post("/api/settings/memory/check")
-    async def check_memory_callback_settings() -> dict:
-        """Probe the configured memory callback (health + auth) without secrets."""
-        client = http_client or httpx.AsyncClient(timeout=httpx.Timeout(15.0))
-        try:
-            return await check_memory_callback(
-                settings.memory_public_url(), client=client,
-                has_token=bool(settings.memory_token()))
-        finally:
-            if http_client is None:
-                await client.aclose()
+    async def check_memory_callback_settings(body: dict | None = None) -> dict:
+        """Probe the memory callback (health + auth) without secrets.
+
+        Optional unsaved form values (``public_url``, ``memory_public_url`` and
+        ``token``) are accepted like the Telegram/Notifications checks; an
+        absent field falls back to the stored setting.
+        """
+        body = body or {}
+        public = body.get("public_url")
+        if not isinstance(public, str):
+            public = settings.public_url()
+        memory = body.get("memory_public_url")
+        if not isinstance(memory, str):
+            memory = settings.memory_public_url()
+        token = body.get("token")
+        has_token = bool(settings.memory_token()) or (
+            isinstance(token, str) and bool(token.strip()))
+        url = memory.strip().rstrip("/") or public.strip().rstrip("/")
+        return await check_memory_callback(url, has_token=has_token)
 
     @router.post("/api/settings/telegram/check")
     async def check_telegram_token(body: dict | None = None) -> dict:
@@ -636,7 +644,7 @@ def create_web_router(threads: ThreadService, projects: ProjectService, *,
         _mcp_routes(router, mcp)
 
     if settings is not None:
-        _settings_routes(router, settings, telegram, notifier, http_client)
+        _settings_routes(router, settings, telegram, notifier)
 
     @router.get("/api/threads/{thread_id}/events")
     async def events(thread_id: str, after_seq: int = 0, limit: int = 1000,
