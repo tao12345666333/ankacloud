@@ -25,7 +25,9 @@ import ankacloud.main as main_mod
 from ankacloud.home import tools as home_tools
 from ankacloud.home.agent import (
     DISPATCH_TOOL_NAMES,
+    HEARTBEAT_SESSION_ID,
     HOME_SESSION_ID,
+    HeartbeatAgent,
     HomeAgentService,
     _ScheduledRun,
     is_home_reset_command,
@@ -699,6 +701,62 @@ async def test_scheduled_run_skips_when_disabled(app, monkeypatch, llm):
     monkeypatch.setattr(app.state.home.config, "llm_api_key", "")
     assert await _ScheduledRun(app.state.home).run("ping") == ""
     assert llm.calls == []  # no turn ran, so nothing fails or piles up
+
+
+async def test_heartbeat_uses_isolated_session_and_minimal_prompt(app, llm):
+    home = app.state.home
+    llm.script[:] = [LLMResponse(content="private Home context"), LLMResponse(content="[SILENT]")]
+    await home.ask("private Home message")
+
+    assert await _ScheduledRun(home, "scheduler-heartbeat").run("Read HEARTBEAT.md") == "[SILENT]"
+
+    assert home.heartbeat_agent is not home.agent
+    assert home.agent.session_id == HOME_SESSION_ID
+    assert home.heartbeat_agent.session_id == HEARTBEAT_SESSION_ID
+    system = llm.calls[-1]["messages"][0]["content"]
+    assert "periodic maintenance agent" in system
+    assert "private Home message" not in str(llm.calls[-1]["messages"])
+    assert "private Home context" not in str(llm.calls[-1]["messages"])
+    assert "You are Anka, the ankacloud home agent" not in system
+    assert "# AnkaLoop Memory" not in system
+    assert [m["content"] for m in llm.calls[-1]["messages"] if m["role"] == "user"] == [
+        "Read HEARTBEAT.md"]
+    assert home.heartbeat_agent.session_file != home.agent.session_file
+    assert home.heartbeat_agent.session_file.exists()
+
+    reloaded = HeartbeatAgent(home.heartbeat_agent.agent_spec, config=home.config,
+                              services=home.services(), store=home.store, session_id=HEARTBEAT_SESSION_ID)
+    assert reloaded.conversation_history[-1]["content"] == "[SILENT]"
+    assert not any("private Home" in str(message) for message in reloaded.conversation_history)
+
+
+async def test_heartbeat_has_home_tools_and_reads_task_file(app, llm, env):
+    home = app.state.home
+    (env / "cfg").mkdir(exist_ok=True)
+    (env / "cfg" / "HEARTBEAT.md").write_text("# Tasks\n\n- Inspect the available threads.\n")
+    llm.script[:] = [
+        LLMResponse(content=None, tool_calls=[
+            tool_call("hb-read", "read_file", path="HEARTBEAT.md"),
+            tool_call("hb-threads", "list_threads"),
+        ]),
+        LLMResponse(content="Maintenance complete."),
+    ]
+
+    assert await home.heartbeat("Check HEARTBEAT.md") == "Maintenance complete."
+
+    assert {"memory", "thread_status", "read_file", "list_threads"}.issubset(llm.calls[0]["tools"])
+    results = tool_messages(llm.calls[1])
+    assert "Inspect the available threads" in results["hb-read"]
+    assert json.loads(results["hb-threads"])["threads"] == []
+
+
+async def test_heartbeat_silent_reply_does_not_publish_home_events(app, llm):
+    home = app.state.home
+    llm.script[:] = [LLMResponse(content="[SILENT]")]
+
+    assert await home.heartbeat("Check HEARTBEAT.md") == "[SILENT]"
+
+    assert app.state.store.get_events(HOME_SESSION_ID) == []
 
 
 async def test_home_schedulers_start_when_key_appears(app, monkeypatch):

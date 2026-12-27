@@ -101,12 +101,25 @@ cannot enumerate their sandboxes are skipped.
 
 Sandboxes are disposable by design: destroying one loses nothing but the time to recreate it.
 
+A turn's terminal events are its readiness signal. The control plane publishes them after the
+worker has finished its backup, released the per-thread lock and unregistered the turn task, so a
+client may send the next message as soon as it observes `assistant.message` (successful completion),
+`turn.error` or `turn.cancelled`. `turn.complete` is the agent stream's completion frame, not the
+readiness signal. Recovery from an interrupted control plane publishes the same readiness events.
+Clients must not treat streaming chunks or a stale `agent_state` snapshot as readiness, and an
+actually running turn still rejects another message with **409**.
+
 ## Sandbox providers
 
 The control plane asks a provider for **capabilities** rather than assuming E2B's. A runtime that
 cannot pause still works (its idle sandboxes are killed and recreated), and one that cannot inject
 network rules gets project secrets as environment variables instead. The catalogue lives in
 `ankacloud/sandbox/catalog.py` and drives both the runner and the Web UI form.
+
+For an existing thread, `GET /api/threads/{thread_id}/files/{path}` returns **400** for an invalid
+path, **409** if the sandbox is not running and **404** if the provider reports a missing file.
+Connection failures and other read errors, including permission failures, return **502** with
+a short message that omits provider details.
 
 Verified today: **E2B** (cloud and self-hosted), **Luxor**, **Runta**, **GMI Cloud**,
 **InstaBox**, **Tensorlake**, and **Docker** — one local container per thread, the zero-account

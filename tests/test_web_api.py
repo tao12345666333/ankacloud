@@ -1,5 +1,7 @@
 import json
+from unittest.mock import AsyncMock
 
+import pytest
 from fastapi.testclient import TestClient
 
 import ankacloud.main as main_mod
@@ -465,7 +467,9 @@ def test_thread_file_read_uses_threads_sandbox_provider(tmp_path, monkeypatch):
     client, reset = _client(tmp_path, monkeypatch)
     try:
         tid = client.post("/api/threads", json={"title": "files"}).json()["id"]
+        assert client.get(f"/api/threads/{tid}/files/notes.txt").status_code == 409
         client.app.state.store.update_thread(tid, sandbox_id="sbx-1", sandbox_state="running")
+        assert client.get(f"/api/threads/{tid}/files/%2E%2E/notes.txt").status_code == 400
 
         read_paths: list[str] = []
 
@@ -487,5 +491,29 @@ def test_thread_file_read_uses_threads_sandbox_provider(tmp_path, monkeypatch):
         assert r.status_code == 200, r.text
         assert r.json() == {"path": "notes/hello.txt", "content": "hello\n"}
         assert read_paths == ["/home/user/notes/hello.txt"]
+    finally:
+        reset()
+
+
+@pytest.mark.parametrize("stage,error,status,detail", [
+    ("connect", TimeoutError, 502, "sandbox not reachable"),
+    ("connect", FileNotFoundError, 502, "sandbox not reachable"),
+    ("read", FileNotFoundError, 404, "file not found"),
+    ("read", PermissionError, 502, "sandbox file read failed"),
+    ("read", RuntimeError, 502, "sandbox file read failed"),
+])
+def test_thread_file_read_errors(tmp_path, monkeypatch, stage, error, status, detail):
+    client, reset = _client(tmp_path, monkeypatch)
+    try:
+        tid = client.post("/api/threads", json={"title": "files"}).json()["id"]
+        client.app.state.store.update_thread(tid, sandbox_id="sbx-1", sandbox_state="running")
+        provider = AsyncMock()
+        failed = provider.connect if stage == "connect" else provider.connect.return_value.files_read
+        failed.side_effect = error("private provider details: token=do-not-return")
+        monkeypatch.setattr(client.app.state.threads.runner, "provider_for", lambda thread: provider)
+
+        r = client.get(f"/api/threads/{tid}/files/notes.txt")
+        assert r.status_code == status
+        assert r.json() == {"detail": detail}
     finally:
         reset()

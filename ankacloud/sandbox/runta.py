@@ -23,7 +23,7 @@ import asyncio
 import shlex
 import time
 
-from runta import AsyncRunta, EgressMode, EgressPolicy, IngressSpec
+from runta import ApiError, AsyncRunta, EgressMode, EgressPolicy, IngressSpec
 
 from .base import CommandResult, SandboxHandle, Unsupported
 from .catalog import RUNTA as SPEC
@@ -137,7 +137,12 @@ class RuntaSandbox(SandboxHandle):
         await self._runtime.files.write(path, payload)
 
     async def files_read(self, path: str) -> str:
-        content = await self._runtime.files.read(path)
+        try:
+            content = await self._runtime.files.read(path)
+        except ApiError as exc:
+            if exc.status_code == 404:
+                raise FileNotFoundError(path) from exc
+            raise
         return content.decode("utf-8", "replace") if isinstance(content, bytes) else str(content)
 
     async def start_daemon(self, script: str, *, path: str, log_path: str,

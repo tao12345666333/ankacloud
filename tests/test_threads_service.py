@@ -47,6 +47,41 @@ async def test_turn_lifecycle(service, store):
     assert svc.runner.backups == [thread["id"]]
 
 
+async def test_terminal_event_accepts_the_next_message(service, store):
+    """A terminal event means the old task no longer owns the turn lock."""
+    svc = service
+    svc.runner.scripts.extend([
+        [{"type": "start", "turn_id": "turn-1"},
+         {"type": "chunk", "content": "one"},
+         {"type": "complete", "turn_id": "turn-1", "status": "completed"}],
+        [{"type": "start", "turn_id": "turn-2"},
+         {"type": "chunk", "content": "two"},
+         {"type": "complete", "turn_id": "turn-2", "status": "completed"}],
+    ])
+    backup_started = asyncio.Event()
+    release_backup = asyncio.Event()
+
+    async def backup(thread):
+        svc.runner.backups.append(thread["id"])
+        backup_started.set()
+        await release_backup.wait()
+
+    svc.runner.backup_session = backup
+    thread = svc.create_thread(title="t")
+    await svc.send(thread["id"], "one")
+    await asyncio.wait_for(backup_started.wait(), timeout=2)
+    release_backup.set()
+    # Replay is the same public completion signal used by the HTTP event API.
+    while True:
+        events = store.get_events(thread["id"])
+        if any(e["type"] == "assistant.message" for e in events):
+            break
+        await asyncio.sleep(0)
+    await asyncio.wait_for(svc.send(thread["id"], "two"), timeout=1)
+    await asyncio.wait_for(svc._turn_tasks[thread["id"]], timeout=2)
+    assert [text for _thread, text in svc.runner.prompt_calls] == ["one", "two"]
+
+
 async def test_error_frame_marks_error_state(service, store):
     svc = service
     svc.runner.scripts.append([
@@ -147,6 +182,34 @@ def _stream_drop_prompt(turn_id: str | None):
         raise PromptError("Stream failed: ")  # str(httpx.ReadTimeout) is empty
 
     return prompt
+
+
+async def test_recovered_terminal_event_accepts_the_next_message(service, store):
+    """Recovered turns have the same terminal readiness contract."""
+    svc = service
+    svc.runner.prompt = _stream_drop_prompt("turn-recovered")
+    svc.runner.recover_results = [{"status": "completed", "response": "recovered"}]
+    backup_started = asyncio.Event()
+    release_backup = asyncio.Event()
+
+    async def backup(thread):
+        backup_started.set()
+        await release_backup.wait()
+
+    svc.runner.backup_session = backup
+    thread = svc.create_thread(title="t")
+    await svc.send(thread["id"], "one")
+    await asyncio.wait_for(backup_started.wait(), timeout=2)
+    release_backup.set()
+    while not any(e["type"] == "assistant.message" for e in store.get_events(thread["id"])):
+        await asyncio.sleep(0)
+
+    del svc.runner.prompt
+    svc.runner.scripts.append([{"type": "start", "turn_id": "turn-next"},
+                               {"type": "complete", "turn_id": "turn-next"}])
+    await asyncio.wait_for(svc.send(thread["id"], "two"), timeout=1)
+    await asyncio.wait_for(svc._turn_tasks[thread["id"]], timeout=2)
+    assert [text for _thread, text in svc.runner.prompt_calls] == ["two"]
 
 
 async def test_stream_drop_recovers_completed_turn(service, store, monkeypatch):

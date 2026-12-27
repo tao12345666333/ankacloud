@@ -81,7 +81,9 @@ class ConfinedReadFileTool(ReadFileTool):
             return False
         if parts[0] in PROFILE_ENTRIES:
             return True
-        return len(parts) == 2 and parts[0] == "memory" and resolved.suffix == ".md"
+        return parts[0] == "HEARTBEAT.md" or (
+            len(parts) == 2 and parts[0] == "memory" and resolved.suffix == ".md"
+        )
 
     def execute(self, path: str, **kwargs: Any) -> ToolResult:  # type: ignore[override]
         candidate = Path(path).expanduser()
@@ -89,7 +91,7 @@ class ConfinedReadFileTool(ReadFileTool):
             candidate = self.root / candidate
         resolved = candidate.resolve()
         if not self.readable(resolved):
-            allowed = ", ".join((*PROFILE_ENTRIES, "memory/*.md"))
+            allowed = ", ".join((*PROFILE_ENTRIES, "HEARTBEAT.md", "memory/*.md"))
             return ToolResult(success=False, content="",
                               error=f"read_file is limited to these config dir entries: {allowed}")
         if not resolved.exists():

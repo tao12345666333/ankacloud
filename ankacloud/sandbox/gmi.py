@@ -279,7 +279,10 @@ class GmiSandbox(SandboxHandle):
             await self._sandbox.files.write(path, payload)
 
     async def files_read(self, path: str) -> str:
-        content = await self._sandbox.files.read(path)
+        try:
+            content = await self._sandbox.files.read(path)
+        except NotFoundError as exc:
+            raise FileNotFoundError(path) from exc
         return content.decode("utf-8", "replace") if isinstance(content, bytes) else str(content)
 
     async def start_daemon(self, script: str, *, path: str, log_path: str,

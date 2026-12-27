@@ -1,6 +1,7 @@
 """Sandbox provider abstraction: catalog, service, capability fallbacks."""
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -11,6 +12,49 @@ from ankacloud.sandbox.providers import (
     mask_sandbox_provider,
     resolve_provider_row,
 )
+
+
+async def test_sdk_file_reads_report_missing_files():
+    from e2b import FileNotFoundException, SandboxNotFoundException
+    from runta import ApiError
+    from sandbox_sdk import NotFoundError
+
+    from ankacloud.sandbox.e2b import E2BSandbox
+    from ankacloud.sandbox.gmi import GmiSandbox
+    from ankacloud.sandbox.runta import RuntaSandbox
+
+    sdk = SimpleNamespace(files=AsyncMock())
+    for handle, missing, other in [
+        (E2BSandbox(sdk, used_bootstrap=False), FileNotFoundException(), SandboxNotFoundException()),
+        (GmiSandbox(sdk, client=None), NotFoundError(404, "missing"), PermissionError()),
+        (RuntaSandbox(sdk, client=None), ApiError("missing", status_code=404), ApiError("offline", status_code=503)),
+    ]:
+        sdk.files.read.side_effect = missing
+        with pytest.raises(FileNotFoundError):
+            await handle.files_read("/home/user/file")
+        sdk.files.read.side_effect = other
+        with pytest.raises(type(other)):
+            await handle.files_read("/home/user/file")
+
+
+async def test_shell_file_reads_distinguish_missing_from_failed():
+    from ankacloud.sandbox.base import CommandResult
+    from ankacloud.sandbox.docker import DockerSandbox
+    from ankacloud.sandbox.luxor import LuxorSandbox
+
+    for handle in [
+        DockerSandbox("test", image="img", agent_url="http://localhost", control_plane_host="host"),
+        LuxorSandbox(SimpleNamespace(id="test"), client=None),
+    ]:
+        path = "/home/user/file"
+        handle.run = AsyncMock(return_value=CommandResult(1, stderr=f"cat: {path}: No such file or directory"))
+        with pytest.raises(FileNotFoundError):
+            await handle.files_read(path)
+        handle.run.return_value = CommandResult(1, stderr=f"cat: {path}: Permission denied")
+        with pytest.raises(RuntimeError):
+            await handle.files_read(path)
+        handle.run.return_value = CommandResult(0, "contents")
+        assert await handle.files_read(path) == "contents"
 
 
 def test_e2b_can_pause_but_luxor_cannot():
