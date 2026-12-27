@@ -480,8 +480,10 @@ def create_web_router(threads: ThreadService, projects: ProjectService, *,
         if not content:
             raise HTTPException(status_code=400, detail="content is required")
         if home is not None and thread_id == HOME_ID:
-            raise HTTPException(status_code=400,
-                                detail="steering is not supported for the home session")
+            try:
+                return await home.steer(content)
+            except NotSteerable as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
         try:
             return await threads.steer(thread_id, content)
         except NotSteerable as exc:

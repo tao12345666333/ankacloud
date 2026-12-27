@@ -59,7 +59,7 @@ from ..mcp import McpService
 from ..providers import reasoning_effort_of, resolve_provider
 from ..skills import SkillService
 from ..store import Store, now
-from ..threads import ThreadService
+from ..threads import NotSteerable, ThreadService
 from .mcp import HomeMcpService
 from .tools import (
     FORBIDDEN_TOOL_NAMES,
@@ -418,6 +418,9 @@ class HomeAgentService:
         self._epoch = 0  # bumped by reset_session: queued user turns before it are dropped
         self._user_turns = 0
         self.current_turn_id: str | None = None
+        self._steer_turn_id: str | None = None
+        self._steer_finished: asyncio.Event | None = None
+        self._steer_followup = False
         self.created_thread_ids: list[str] = []  # threads created during the latest turn
         self.schedule_store = TelegramScheduleStore(self.config_dir / "telegram_schedules.json")
         # Channel hook (Telegram adapter): called with (chat_id | None, text)
@@ -554,6 +557,26 @@ class HomeAgentService:
         self._spawn(self._user_turn(text))
         return self.as_thread()
 
+    async def steer(self, text: str) -> dict:
+        """Steer the active interactive Home turn, without using Telegram's queue."""
+        if not text.strip():
+            raise ValueError("content is required")
+        turn_id = self._steer_turn_id
+        if turn_id is None:
+            raise NotSteerable("home is not running a turn")
+        # Agent.steer() activates just after runtime's turn.running event.
+        # Only that tiny startup boundary needs a bounded wait below.
+        for _ in range(100):
+            if self._steer_turn_id != turn_id:
+                raise NotSteerable("home is not running a turn")
+            if self.agent.steer(text):
+                break
+            await asyncio.sleep(0.01)
+        else:
+            raise NotSteerable("home is not running a turn")
+        await self._publish(turn_id, "user.steered", {"content": text})
+        return {"ok": True, "accepted": True, "turn_id": turn_id}
+
     async def ask(self, text: str, *, kind: str = "user") -> str:
         """Run one home agent turn and return its reply.
 
@@ -623,8 +646,51 @@ class HomeAgentService:
             pump_task = asyncio.create_task(pump())
             agent.add_event_callback(on_event)
             mcp_tools = await self._prepare_turn(agent)
+            steer_finished = asyncio.Event() if interactive else None
+            self._steer_followup = False
+            followup_answer: list[str] = []
+            if interactive:
+                self._steer_turn_id = turn_id
+                self._steer_finished = steer_finished
+
+                def on_steer_event(event_type: str, data: dict) -> None:
+                    if event_type == "message.steer_followup":
+                        self._steer_followup = True
+                        # The runtime starts this turn without going through
+                        # Home's lock; its answer belongs to the same UI turn.
+                        inner_id = data["turn_id"]
+
+                        def followup_done(event) -> None:
+                            if event.status.value == "completed":
+                                def completed() -> None:
+                                    outcome = handle.outcome
+                                    if outcome and outcome.value is not None:
+                                        followup_answer.append(outcome.value)
+                                    steer_finished.set()
+                                loop.call_soon_threadsafe(completed)
+                            elif event.status.value in ("failed", "cancelled"):
+                                error = getattr(handle.outcome, "error", None)
+                                payload = {"error": str(error or "follow-up turn failed")}
+
+                                def failed() -> None:
+                                    self._spawn(self._publish(turn_id, "turn.error", payload))
+                                    steer_finished.set()
+
+                                loop.call_soon_threadsafe(failed)
+
+                        handle = agent._runtime.get_turn(inner_id)
+                        if handle is not None:
+                            handle.add_event_callback(followup_done)
+                    elif event_type == "message.steer_undelivered":
+                        loop.call_soon_threadsafe(steer_finished.set)
+
+                agent.add_event_callback(on_steer_event)
             try:
                 reply = await agent.run(text, work_dir=self.config_dir, stream=interactive, show_progress=False)
+                if interactive and self._steer_followup:
+                    # Late steers become a runtime follow-up. Keep the public
+                    # Home turn active until that answer reaches its own end.
+                    await steer_finished.wait()
             except asyncio.CancelledError:
                 self._spawn(agent.cancel())
                 await self._finish_frames(agent, on_event, frames, pump_task)
@@ -644,11 +710,15 @@ class HomeAgentService:
                     raise  # the scheduler reports the failure to the chat
                 return ""
             finally:
+                if interactive:
+                    agent.remove_event_callback(on_steer_event)
+                    self._steer_turn_id = None
+                    self._steer_finished = None
                 self.current_turn_id = None
                 agent.agent_spec = spec
                 self._finish_turn(mcp_tools)
             await self._finish_frames(agent, on_event, frames, pump_task)
-            reply = str(reply or "")
+            reply = str(followup_answer[-1] if followup_answer else reply or "")
             silent = not reply.strip() or reply.strip().startswith(SILENT_MARKER)
             if interactive and not heartbeat:
                 await self._publish(turn_id, "turn.complete", {"turn_id": turn_id})

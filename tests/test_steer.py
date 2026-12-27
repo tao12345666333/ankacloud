@@ -204,8 +204,13 @@ def test_steer_endpoint_maps_outcomes(tmp_path, monkeypatch):
         r = client.post(f"/api/threads/{tid}/steer", json={"content": "x"})
         assert r.status_code == 503
 
-        # The Home session runs in-process and has no sandbox steer endpoint.
+        # Home steers its in-process agent; idle has no active turn.
         r = client.post("/api/threads/home/steer", json={"content": "x"})
-        assert r.status_code == 400
+        assert r.status_code == 409
+        async def home_ok(text):
+            return {"ok": True, "accepted": True, "turn_id": "home-1"}
+        monkeypatch.setattr(client.app.state.home, "steer", home_ok)
+        r = client.post("/api/threads/home/steer", json={"content": "x"})
+        assert r.status_code == 200 and r.json()["accepted"] is True
     finally:
         reset_memory_manager()

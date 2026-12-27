@@ -32,12 +32,21 @@ def titles(service, monkeypatch):
     return stub
 
 
+async def _wait_for_titles(svc) -> None:
+    # The turn is ready before its independent title task is scheduled. Let
+    # that scheduling step run instead of taking an empty _tasks snapshot.
+    for _ in range(100):
+        if svc.titles._tasks:
+            await asyncio.gather(*list(svc.titles._tasks), return_exceptions=True)
+            return
+        await asyncio.sleep(0)
+
+
 async def _run_turn(svc, thread_id: str, frames: list[dict], text: str = "go") -> None:
     svc.runner.scripts.append(frames)
     await svc.send(thread_id, text)
     await asyncio.wait_for(svc._turn_tasks[thread_id], timeout=2)
-    # The title task is scheduled, not awaited, by the turn.
-    await asyncio.gather(*list(svc.titles._tasks), return_exceptions=True)
+    await _wait_for_titles(svc)
 
 
 def _turn(text: str = "answer", turn_id: str = "turn-1") -> list[dict]:
@@ -129,7 +138,7 @@ async def test_a_failed_first_turn_does_not_spend_the_title_prompt(service, stor
     ])
     await service.send(thread["id"], "Refactor the memory API to per-thread scopes")
     await asyncio.wait_for(service._turn_tasks[thread["id"]], timeout=2)
-    await asyncio.gather(*list(service.titles._tasks), return_exceptions=True)
+    await _wait_for_titles(service)
     t = store.get_thread(thread["id"])
     assert t["title"] == "Refactor the memory API to per-thread scopes"
     assert t["title_seeded"] == 1 and t["titles_generated"] == 0
@@ -207,7 +216,7 @@ async def test_a_multiline_message_names_the_thread_by_its_first_line(service, s
     await service.send(thread["id"], "fix the login redirect\n\nit loops on Safari\nsee #42")
     assert store.get_thread(thread["id"])["title"] == "fix the login redirect"
     await asyncio.wait_for(service._turn_tasks[thread["id"]], timeout=2)
-    await asyncio.gather(*list(service.titles._tasks), return_exceptions=True)
+    await _wait_for_titles(service)
 
 
 @pytest.mark.parametrize("text", ["hi", "谢谢", "看看 hacknews 热榜", "帮我看一下这个日志",
@@ -221,7 +230,7 @@ async def test_every_first_message_becomes_the_sidebar_title(service, store, tit
     t = store.get_thread(thread["id"])
     assert t["title"] == text and t["title_seeded"] == 1
     await asyncio.wait_for(service._turn_tasks[thread["id"]], timeout=2)
-    await asyncio.gather(*list(service.titles._tasks), return_exceptions=True)
+    await _wait_for_titles(service)
 
 
 async def test_a_skipped_source_says_which_branch_skipped_it(service, store, caplog):
