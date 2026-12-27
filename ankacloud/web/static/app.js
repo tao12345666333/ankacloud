@@ -1360,9 +1360,9 @@ function updateComposer() {
   const cur = state.currentThread || state.threads.find((x) => x.id === state.currentId);
   const archived = !!(cur && cur.archived_at);
   const hasThread = !!state.currentId && state.route.name === "threads";
-  // While a sandbox thread's turn runs, sending steers that turn instead of
-  // being rejected as busy; the in-process Home session has no steer.
-  const canSteer = state.running && state.currentId !== HOME_ID;
+  // Both sandbox threads and the in-process Home session accept steers while
+  // their turn runs; idle messages start a new turn.
+  const canSteer = state.running;
   $("send").disabled = state.sending || (!canSteer && state.running) || !hasThread || archived;
   $("cancel").hidden = !state.running;
   $("input").disabled = !hasThread || archived;
@@ -1856,7 +1856,7 @@ async function send() {
   updateComposer();
   $("input").value = ""; autosize();
   try {
-    if (state.running && state.currentId !== HOME_ID) {
+    if (state.running) {
       // Steer the active turn: no new turn starts and the event stream draws
       // the accepted message inside the current turn.
       try {

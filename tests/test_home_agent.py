@@ -384,6 +384,72 @@ def test_memory_writes_wait_for_dream_pass(app, monkeypatch):
     assert not busy.success and "consolidation" in busy.error
 
 
+async def test_home_steer_uses_agent_and_records_inside_turn(app, llm):
+    home = app.state.home
+    gate = asyncio.Event()
+    original = llm.achat
+
+    async def slow(*args, **kwargs):
+        await gate.wait()
+        return await original(*args, **kwargs)
+
+    llm.achat = slow
+    task = asyncio.create_task(home.send("start"))
+    while home._steer_turn_id is None:
+        await asyncio.sleep(0)
+    turn_id = home._steer_turn_id
+    result = await home.steer("change course")
+    gate.set()
+    await task
+
+    assert result == {"ok": True, "accepted": True, "turn_id": turn_id}
+    events = app.state.store.get_events("home")
+    assert [e["type"] for e in events if e["type"] == "user.steered"] == ["user.steered"]
+    assert next(e for e in events if e["type"] == "user.steered")["turn_id"] == turn_id
+
+
+async def test_home_steer_requires_active_turn(app):
+    with pytest.raises(RuntimeError, match="not running"):
+        await app.state.home.steer("idle")
+    with pytest.raises(ValueError):
+        await app.state.home.steer(" ")
+
+
+async def test_home_late_steer_waits_for_followup(app, llm):
+    home = app.state.home
+    agent = home.agent
+    followup_done = asyncio.Event()
+    first_done = asyncio.Event()
+
+    async def process(*args, **kwargs):
+        current = agent._runtime.active_turn
+        handle = await agent._runtime.submit("follow up")
+        agent._emit_event("message.steer_followup", {"turn_id": handle.id})
+        first_done.set()
+        await followup_done.wait()
+        return "original answer"
+
+    agent._process_message = process
+    task = asyncio.create_task(home.ask("finish"))
+    await asyncio.sleep(0)
+    await asyncio.wait_for(first_done.wait(), timeout=2)
+    turn_id = home._steer_turn_id
+    assert turn_id is not None
+    assert not task.done()
+    handle = agent._runtime.get_turn(agent._runtime.active_turn.id)
+    # The follow-up is queued behind the original; complete it to model the
+    # runtime's eventual processor result.
+    from ankaloop.runtime import TurnResult, TurnStatus
+    queued = [h for h in agent._runtime._turns.values() if h.id != handle.id]
+    assert len(queued) == 1
+    queued[0]._finish(TurnResult(TurnStatus.COMPLETED, value="follow-up answer"))
+    followup_done.set()
+    assert await asyncio.wait_for(task, timeout=2) == "follow-up answer"
+    events = app.state.store.get_events("home")
+    assert [e["type"] for e in events][-2:] == ["turn.complete", "assistant.message"]
+    assert events[-1]["payload"]["content"] == "follow-up answer"
+
+
 async def test_background_turns_do_not_mark_home_running(app, llm):
     """Only user turns show as running; background turns do not change that state."""
     home = app.state.home
