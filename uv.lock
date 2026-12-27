@@ -204,7 +204,7 @@ wheels = [
 
 [[package]]
 name = "ankacloud"
-version = "1.2.0"
+version = "1.2.1"
 source = { editable = "." }
 dependencies = [
     { name = "ankaloop" },
@@ -228,7 +228,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "ankaloop", specifier = ">=0.19.0" },
+    { name = "ankaloop", specifier = ">=0.20.0" },
     { name = "croniter", specifier = ">=1.3.0" },
     { name = "e2b", specifier = ">=1.0" },
     { name = "fastapi", specifier = ">=0.110" },
@@ -249,7 +249,7 @@ dev = [
 
 [[package]]
 name = "ankaloop"
-version = "0.19.0"
+version = "0.20.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "any-llm-sdk" },
@@ -266,9 +266,9 @@ dependencies = [
     { name = "typer" },
     { name = "uvicorn" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/16/e7/5021ffa67e3ae65fb8d4c7e0a4f6b054057a90fde3572439d4bbd1e21b61/ankaloop-0.19.0.tar.gz", hash = "sha256:6db5cfa1a39df4bbfb1307f64c4462c2a7767b2f4761028ad94b486593e98442", size = 354972, upload-time = "2026-12-23T19:36:05.866Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/fc/fe/3e1521c788348f510d5cd956760a89dc206cacc99a848a6c33c0fccc0769/ankaloop-0.20.0.tar.gz", hash = "sha256:06f361785f67939cfa96c97d80dda3d1f99e59406130dd7b607b85c1ce1d3c94", size = 357034, upload-time = "2026-12-27T08:04:51.914Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/bf/16/a58071be0b5601e4190696da2c8aaf5a9aad5c7f953f4485cb2d0799d211/ankaloop-0.19.0-py3-none-any.whl", hash = "sha256:448e421bb88938b14e9490546e165b764536814c143b3dc62d32432e018ab66c", size = 413676, upload-time = "2026-12-23T19:36:04.56Z" },
+    { url = "https://files.pythonhosted.org/packages/c7/81/a72c19cca87603fbd5548a3701d4d09e90aedddb4272f47cfd3c80bd2aae/ankaloop-0.20.0-py3-none-any.whl", hash = "sha256:a9bcfe79852978f1c50a63184b016db178785045eacf53b5390e40e34dbeb5f1", size = 415808, upload-time = "2026-12-27T08:04:50.706Z" },
 ]
 
 [[package]]
