@@ -1383,7 +1383,8 @@ function msgText(el) {
 
 /* Speed chip under an answer. A turn has one measured segment per LLM
    response (tool calls split them), so a long turn can produce many: show
-   their overall summary and put the per-response breakdown in the tooltip.
+   their overall summary. The tooltip only explains how the estimate is
+   measured, without a per-response breakdown.
    The token count is an estimate (chars/3, server-side — the sandbox's stream
    carries no usage), hence the "~"; TTFT is first-chunk latency measured by
    the control plane. */
@@ -1423,12 +1424,8 @@ function speedEl(speed) {
   if (!Array.isArray(speed) || !speed.length) return null;
   const el = h("span", { class: "speed" });
   el.textContent = speedSummary(speed);
-  const base = "Estimated from streamed characters (~3 chars/token); TTFT is the "
+  el.title = "Estimated from streamed characters (~3 chars/token); TTFT is the "
     + "latency to the first token of each response, measured at the control plane.";
-  el.title = speed.length > 1
-    ? `${base}\n\nAverages across ${speed.length} responses; per response:\n`
-      + speed.map((seg, i) => `${i + 1}. ${speedChip(seg)}`).join("\n")
-    : base;
   return el;
 }
 
