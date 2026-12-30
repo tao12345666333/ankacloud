@@ -1964,20 +1964,25 @@ $("thread-menu").onclick = (e) => {
 };
 
 async function openPortDialog(threadId) {
-  const port = await showModal({
-    title: "Open sandbox port",
-    body: "Opens a port the agent started inside its sandbox (for example a dev server on 8000).",
-    input: $("portal-port").value || "8000",
-    okText: "Open",
-  });
-  const n = Number(String(port || "").trim());
-  if (!Number.isInteger(n) || n < 1 || n > 65535) {
-    if (port !== null) toast("Port must be a number between 1 and 65535", "error");
-    return;
+  let initial = $("portal-port").value || "8000";
+  for (;;) {
+    const port = await showModal({
+      title: "Open sandbox port",
+      body: "Opens a port the agent started inside its sandbox (for example a dev server on 8000).",
+      input: initial,
+      okText: "Open",
+    });
+    if (port === null) return;
+    const n = Number(String(port).trim());
+    if (Number.isInteger(n) && n >= 1 && n <= 65535) {
+      $("portal-port").value = String(n);
+      const t = token ? "?t=" + encodeURIComponent(token) : "";
+      window.open(`/portal/${threadId}/${n}/${t}`, "_blank");
+      return;
+    }
+    toast("Port must be a number between 1 and 65535", "error");
+    initial = String(port);
   }
-  $("portal-port").value = String(n);
-  const t = token ? "?t=" + encodeURIComponent(token) : "";
-  window.open(`/portal/${threadId}/${n}/${t}`, "_blank");
 }
 
 /* Bind skills to one thread: its sandbox gets those files, and every later
