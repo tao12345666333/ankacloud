@@ -1162,7 +1162,6 @@ function showWelcome() {
   $("tb-crumbs").innerHTML = "";
   $("sb-meta").innerHTML = "";
   $("btn-reset").hidden = true;
-  $("btn-cancel").hidden = true;
   $("thread-menu").hidden = true;
   const msgs = $("msgs");
   msgs.innerHTML = "";
@@ -1340,7 +1339,6 @@ function renderThreadHeader(t) {
       (t.sandbox_id ? `<span class="crumb-sep">·</span><span class="mono" title="${escapeHtml(t.sandbox_id)}">${escapeHtml(String(t.sandbox_id).slice(0, 12))}</span>` : "");
   }
   $("btn-reset").hidden = !home;
-  $("btn-cancel").hidden = !state.running;
   $("thread-menu").hidden = false;
   // The port shortcut lives in the thread menu; the header keeps only actions.
   $("portal-port").value = "";
@@ -1357,7 +1355,6 @@ function setRunning(running) {
     // stops the view from following while the agent is still working.
     scrollToBottom(true);
   }
-  $("btn-cancel").hidden = !running;
   updateComposer();
 }
 
@@ -1918,7 +1915,7 @@ function autosize() {
 }
 
 $("send").onclick = send;
-$("cancel").onclick = $("btn-cancel").onclick = async () => {
+$("cancel").onclick = async () => {
   if (!state.currentId) return;
   try { await api(`/api/threads/${state.currentId}/cancel`, { method: "POST", body: "{}" }); }
   catch (e) { toast(e.message, "error"); }
