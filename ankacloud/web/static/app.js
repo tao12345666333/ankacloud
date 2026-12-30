@@ -2586,7 +2586,11 @@ async function openProjectEditor(pane, p) {
     ram: h("input", { class: "input", type: "number", min: "1", placeholder: "template", value: p && p.ram_mb != null ? p.ram_mb : "" }),
     provider: h("select", { class: "input" }, [
       h("option", { value: "", text: `Global default${globalDefault ? ` (${globalDefault.name})` : ""}` }),
-      ...providers.map((v) => h("option", { value: v.id, text: `${v.name} · ${v.model}`, selected: p && p.default_provider_id === v.id })),
+      ...providers.map((v) => {
+        const ms = v.models || [];
+        const dm = ms.find((m) => m.is_default) || ms[0];
+        return h("option", { value: v.id, text: dm ? `${v.name} · ${dm.model}` : v.name, selected: p && p.default_provider_id === v.id });
+      }),
     ]),
     sandboxProvider: h("select", { class: "input" }, [
       h("option", { value: "", text: `Global default${sbDefault ? ` (${sbDefault.name})` : ""}` }),
