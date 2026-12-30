@@ -77,6 +77,20 @@ def _error_detail(resp: httpx.Response):
         return None
 
 
+def _agent_headers(sandbox, api_key: str) -> dict[str, str]:
+    """Auth headers for the sandbox's ``anka serve``.
+
+    ``Authorization: Bearer`` is the standard form; a provider whose preview
+    proxy drops that header (Daytona) also asks for the key in another header
+    through ``SandboxHandle.api_key_headers``.
+    """
+    headers = {"Authorization": f"Bearer {api_key}", **sandbox.traffic_headers}
+    extra = getattr(sandbox, "api_key_headers", None)
+    if callable(extra):
+        headers.update(extra(api_key))
+    return headers
+
+
 def session_cwd(thread: dict) -> str:
     """Per-thread session cwd: the repo when one is attached, else $HOME."""
     if thread.get("project_id") or thread.get("repo_url"):
@@ -735,7 +749,7 @@ class AgentRunner:
 
     async def _ensure_session(self, sandbox, thread: dict, api_key: str, *, restore: bool) -> None:
         session_id = thread["id"]
-        headers = sandbox.traffic_headers
+        headers = _agent_headers(sandbox, api_key)
         async with AnkaloopClient.remote(sandbox.agent_url, api_key=api_key, headers=headers) as client:
             try:
                 await client.get_session(session_id)
@@ -827,7 +841,7 @@ class AgentRunner:
                                              f"not applied: {', '.join(missing)}",
                                     event_type="thread.skills")
         text = with_thread_skills(text, live)
-        headers = sandbox.traffic_headers
+        headers = _agent_headers(sandbox, api_key)
         session_id = thread["id"]
         async with AnkaloopClient.remote(sandbox.agent_url, api_key=api_key, headers=headers, stream_timeout=STREAM_TIMEOUT) as client:
             session = await client.get_session(session_id)
@@ -839,7 +853,7 @@ class AgentRunner:
 
     async def cancel(self, thread: dict, *, force: bool = False) -> None:
         sandbox, api_key = await self.ensure_ready(thread)
-        headers = sandbox.traffic_headers
+        headers = _agent_headers(sandbox, api_key)
         async with AnkaloopClient.remote(sandbox.agent_url, api_key=api_key, headers=headers) as client:
             session = await client.get_session(thread["id"])
             await session.cancel(force=force)
@@ -862,7 +876,7 @@ class AgentRunner:
         if sandbox is None:
             raise SteerUnavailable("sandbox is not running")
         await self._ensure_agent_url(sandbox, thread, reused=True)
-        headers = {"Authorization": f"Bearer {api_key}", **sandbox.traffic_headers}
+        headers = _agent_headers(sandbox, api_key)
         url = f"{sandbox.agent_url}/api/v1/sessions/{thread['id']}/steer"
         try:
             async with httpx.AsyncClient(timeout=30) as client:
@@ -901,7 +915,7 @@ class AgentRunner:
             if sandbox is None:
                 return None
             await self._ensure_agent_url(sandbox, thread, reused=True)
-        headers = {"Authorization": f"Bearer {api_key}", **sandbox.traffic_headers}
+        headers = _agent_headers(sandbox, api_key)
         url = f"{sandbox.agent_url}/api/v1/sessions/{thread['id']}/turns/{turn_id}"
         # Transport errors propagate to the caller: they are transient and the
         # recovery loop retries them until its deadline, then reports the real
@@ -933,10 +947,7 @@ class AgentRunner:
         except Exception as exc:
             logger.warning("timeline fetch: sandbox %s unreachable (%r)", thread["sandbox_id"], exc)
             return []
-        headers = {
-            "Authorization": f"Bearer {thread.get('sandbox_api_key') or ''}",
-            **sandbox.traffic_headers,
-        }
+        headers = _agent_headers(sandbox, thread.get("sandbox_api_key") or "")
         url = f"{sandbox.agent_url}/api/v1/sessions/{thread['id']}/timeline?limit={limit}"
         try:
             async with httpx.AsyncClient(timeout=30) as client:

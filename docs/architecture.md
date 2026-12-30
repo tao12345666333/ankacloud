@@ -122,7 +122,7 @@ Connection failures and other read errors, including permission failures, return
 a short message that omits provider details.
 
 Verified today: **E2B** (cloud and self-hosted), **Luxor**, **Runta**, **GMI Cloud**,
-**InstaBox**, **Tensorlake**, and **Docker** — one local container per thread, the zero-account
+**InstaBox**, **Tensorlake**, **Daytona**, and **Docker** — one local container per thread, the zero-account
 way to try the project. A self-hosted E2B is declared as a custom provider and is presented as unverified,
 because that exact deployment has not been exercised here.
 
@@ -159,6 +159,21 @@ an idle threshold and cannot be patched after create, so `set_timeout()` keeps a
 sandbox awake with a proxied management call. On the Free plan only one sandbox can be running at
 a time (suspended ones do not count) and each sandbox is limited to 1 vCPU / 1 GB.
 
+Daytona runs one microVM per thread, created persistent so pause/resume works (files, memory and
+running processes survive; verified with a background `http.server`). The sandbox runs as root with
+home `/root`, so the adapter creates `/home/user` and pins `HOME`/`XDG_CONFIG_HOME` there for every
+command and for `anka serve`. Commands, files and process logs go through the sandbox's toolbox
+proxy (`toolbox_proxy_url` from the sandbox record) with the same API key as the control plane;
+`anka serve` is installed with uv at create time. Lifetime is a wall-clock timeout with
+`on_timeout=pause`, patched by `set_timeout()` while a turn runs; a paused sandbox resumes on the
+next message (`connect()`) and on incoming traffic (`wake_on_request`). Ports are exposed with
+`PUT /sandboxes/{id}/ports/{port} {"public": true}` and return a stable
+`https://<port>-<uuid>.<domain>/` URL (public like Tensorlake's user ports; the agent API still
+requires its own key). Every sandbox carries the `ankacloud=1` label and this control plane's
+instance id (`ankacloud_instance`); the orphan sweep only considers `ankacloud-*` sandboxes tagged
+with this instance, leaving the user's own sandboxes and another control plane's sandboxes alone.
+Sandboxes are sized per create in CPU cores (1 core = 2 vCPU) and MiB.
+
 Docker is a local runtime, not an isolation boundary: containers share the host kernel and its
 Docker daemon. It publishes only the agent port, so `/portal/` preview URLs are unavailable, and it
 places sandboxes on the control plane's own Docker network when the control plane runs in a
@@ -187,7 +202,7 @@ ankacloud/
   reconciler.py pause / extend / recreate / archive / orphan sweep
   store.py      SQLite: threads, events, providers, settings
   events.py     event bus + SSE fan-out
-  sandbox/      provider catalogue + E2B / Docker / Luxor / Runta / GMI / InstaBox / Tensorlake, lifecycle settings
+  sandbox/      provider catalogue + E2B / Docker / Luxor / Runta / GMI / InstaBox / Tensorlake / Daytona, lifecycle settings
   memory/       memory API, profile push, dreamer
   home/         the resident home agent and its tools
   channels/     Telegram channel, completion notifications

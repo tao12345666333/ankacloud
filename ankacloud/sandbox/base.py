@@ -68,6 +68,16 @@ class SandboxHandle:
         """Extra HTTP headers required to reach ``agent_url``."""
         return {}
 
+    def api_key_headers(self, api_key: str) -> dict[str, str]:
+        """Headers that carry ``api_key`` for this provider's agent endpoint.
+
+        Empty means the caller's ``Authorization: Bearer`` is enough. A
+        provider whose preview proxy drops that header (Daytona) duplicates
+        the key in a header the proxy forwards — ankaloop's server accepts
+        ``X-API-Key`` as well.
+        """
+        return {}
+
     @property
     def template(self) -> str | None:
         """What the sandbox was created from (recorded, for the UI)."""
