@@ -78,6 +78,14 @@ class SandboxHandle:
         """
         return {}
 
+    def traffic_headers_for(self, port: int) -> dict[str, str]:
+        """Extra HTTP headers required to reach an exposed port.
+
+        A provider whose ports carry per-port tokens overrides this; the
+        default is the same headers as ``agent_url``.
+        """
+        return self.traffic_headers
+
     @property
     def template(self) -> str | None:
         """What the sandbox was created from (recorded, for the UI)."""

@@ -34,7 +34,7 @@ SANDBOX_SETTING_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("sandbox_vcpu", "Default vCPU",
      "Machine size for projects that do not set their own. Applied only by providers that can size a sandbox per "
      "thread (Luxor, Runta, InstaBox, Tensorlake, Docker); an E2B or GMI sandbox takes its size from its "
-     "template's build, so "
+     "template's build, and a Sandcovery sandbox from its slug, so "
      "these are ignored there."),
     ("sandbox_ram_mb", "Default RAM (MB)",
      "Machine size for projects that do not set their own (same caveat as vCPU)."),

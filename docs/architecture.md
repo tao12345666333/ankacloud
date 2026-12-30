@@ -122,7 +122,7 @@ Connection failures and other read errors, including permission failures, return
 a short message that omits provider details.
 
 Verified today: **E2B** (cloud and self-hosted), **Luxor**, **Runta**, **GMI Cloud**,
-**InstaBox**, **Tensorlake**, **Daytona**, and **Docker** — one local container per thread, the zero-account
+**InstaBox**, **Tensorlake**, **Daytona**, **Sandcovery**, and **Docker** — one local container per thread, the zero-account
 way to try the project. A self-hosted E2B is declared as a custom provider and is presented as unverified,
 because that exact deployment has not been exercised here.
 
@@ -174,6 +174,18 @@ instance id (`ankacloud_instance`); the orphan sweep only considers `ankacloud-*
 with this instance, leaving the user's own sandboxes and another control plane's sandboxes alone.
 Sandboxes are sized per create in CPU cores (1 core = 2 vCPU) and MiB.
 
+Sandcovery is a router in front of many providers: a create names a slug (`sandcovery/2x4` by
+default) and Sandcovery ranks the candidates by price, start latency or uptime and falls back to
+the next when a create fails. Commands, files, ports, pause/resume and TTL extension all go
+through `https://www.sandcovery.com/api/v1`. The slug fixes the machine size, so the provider
+declares no `sizing`. Its agent port is reached through the sandbox's own host on
+`sandcovery.app` with a per-port `machine_token` in `X-Sandcovery-Preview-Token` (the token stays
+valid until the box is deleted); a routed provider that cannot pause answers `422 unsupported`.
+The adapter pins `HOME`/`XDG_CONFIG_HOME` to `/home/user` and installs `git` in the bootstrap when
+the image lacks it. Sandboxes are named `ankacloud-<instance>-*` where the instance segment is
+derived from this control plane's instance id; the orphan sweep only considers that prefix, leaving
+the user's own sandboxes, another control plane's sandboxes and legacy untagged ones alone.
+
 Docker is a local runtime, not an isolation boundary: containers share the host kernel and its
 Docker daemon. It publishes only the agent port, so `/portal/` preview URLs are unavailable, and it
 places sandboxes on the control plane's own Docker network when the control plane runs in a
@@ -202,7 +214,7 @@ ankacloud/
   reconciler.py pause / extend / recreate / archive / orphan sweep
   store.py      SQLite: threads, events, providers, settings
   events.py     event bus + SSE fan-out
-  sandbox/      provider catalogue + E2B / Docker / Luxor / Runta / GMI / InstaBox / Tensorlake / Daytona, lifecycle settings
+  sandbox/      provider catalogue + E2B / Docker / Luxor / Runta / GMI / InstaBox / Tensorlake / Daytona / Sandcovery, lifecycle settings
   memory/       memory API, profile push, dreamer
   home/         the resident home agent and its tools
   channels/     Telegram channel, completion notifications

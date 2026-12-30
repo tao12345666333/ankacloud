@@ -42,8 +42,8 @@ Two consequences worth knowing:
 
 | Where | What |
 | --- | --- |
-| Settings → **Sandbox** | Sandbox provider rows (E2B, Luxor, Runta, GMI Cloud, InstaBox, Tensorlake, Daytona, a self-hosted E2B, or a local **Docker** daemon): API key plus whatever that runtime needs (endpoint, template/image, default machine size), and which row is the default. GMI needs a **template** — it has no base-image launch — and its machine size comes from that template. Docker needs no credential. |
-| Settings → **Sandbox** → *Sandbox lifecycle & size* | Sandbox lifetime, pause-after-idle, kill-paused-after, default vCPU / RAM (the size applies only to providers that can size a sandbox per thread — Luxor, Runta, InstaBox, Tensorlake, Daytona and Docker; an E2B or GMI sandbox takes its size from its template's build) |
+| Settings → **Sandbox** | Sandbox provider rows (E2B, Luxor, Runta, GMI Cloud, InstaBox, Tensorlake, Daytona, Sandcovery, a self-hosted E2B, or a local **Docker** daemon): API key plus whatever that runtime needs (endpoint, template/image, default machine size), and which row is the default. GMI needs a **template** — it has no base-image launch — and its machine size comes from that template. Sandcovery takes its provider, routing preference and machine size from its **slug** (default `sandcovery/2x4`). Docker needs no credential. |
+| Settings → **Sandbox** → *Sandbox lifecycle & size* | Sandbox lifetime, pause-after-idle, kill-paused-after, default vCPU / RAM (the size applies only to providers that can size a sandbox per thread — Luxor, Runta, InstaBox, Tensorlake, Daytona and Docker; an E2B or GMI sandbox takes its size from its template's build, and a Sandcovery sandbox from its slug) |
 | Settings → **Model providers** | Any OpenAI-compatible endpoint (OpenRouter, a gateway, a local vLLM) or a native Anthropic/Gemini provider: api type, base URL, key, models with context/output limits and reasoning effort, which one is the global default |
 | Settings → **Projects** | Per repository: repo URL, default branch, sandbox provider, template, model provider, machine size (sizing providers only), shared env/secrets, sidebar colour |
 | Settings → **Skills** / **MCP servers** | File-backed skills and remote MCP servers |
@@ -232,6 +232,35 @@ can create a sandbox:
   parked (or killed) by the reconciler, but archiving a finished thread is what frees its
   machine slot.
 
+### Sandcovery specifics
+
+Sandcovery is one API over many sandbox providers. Its provider row holds the API key, the API
+endpoint (`https://www.sandcovery.com`) and a **slug** such as `sandcovery/2x4` (the default),
+`sandcovery/2x4:fastest`, `sandcovery/2x4:most-reliable` or a single provider like `ec2/2x4`.
+`sandcovery/<size>` slugs ask Sandcovery to rank the providers that offer that size (price by
+default) and fall back to the next one when a create fails; the slug fixes the machine size, so a
+project's vCPU / RAM fields do not apply. An optional **Image** setting maps to the API's OCI
+`image` (empty uses the routed provider's default).
+
+- Commands, files, ports, pause/resume and TTL extension all go through the same API. A routed
+  provider that cannot pause answers `422 unsupported`; the default routing picked a provider with
+  pause and ports during verification (runcloud).
+- The adapter creates `/home/user` (the agent layout's home), pins `HOME` / `XDG_CONFIG_HOME`
+  there, and installs `git` with apt in the bootstrap when the routed image lacks it. `anka serve`
+  is installed with `uv` at create time, like the other non-template providers.
+- Port previews are private: the adapter returns the port's host
+  (`https://<sandbox-id>-<port>.sandcovery.app`, derived from the sandbox id) and sends the
+  port's `machine_token` in the `X-Sandcovery-Preview-Token` header for the agent and `/portal/`.
+  The stable host and token remain valid until the sandbox is deleted or the API key is revoked.
+- A sandbox ends at its TTL (60–86400 s, counted from create, paused time normally stops the
+  clock). The reconciler extends a running turn with `POST /extend`; a provider that caps the TTL
+  lower answers `422 unsupported`, which the adapter logs and leaves to the current expiry.
+- The orphan sweep only deletes sandboxes named `ankacloud-<instance>-*`, where the instance
+  segment is derived from this control plane's instance id; your own Sandcovery boxes, another
+  control plane's sandboxes, and legacy untagged ones in the same organization are left alone.
+- The provider's **Test** button lists `GET /api/v1/sandboxes`. To inspect from outside:
+  `curl -H "Authorization: Bearer $SANDCOVERY_API_KEY" https://www.sandcovery.com/api/v1/sandboxes`.
+
 ### Tensorlake specifics
 
 A Tensorlake sandbox is a cloud-hypervisor microVM; its provider row holds the API key, an optional
@@ -296,7 +325,7 @@ and applies both the reserved and maximum fields so the sandbox runs at exactly 
 The Docker provider runs each thread in a container on a local Docker daemon: an image, a network,
 and nothing to authenticate with. It is the zero-account way to try ankacloud, and it is **not** an
 isolation boundary — containers share this machine's kernel, and the daemon it talks to is root
-there. Use E2B, Luxor, Runta, GMI Cloud, InstaBox, Tensorlake or Daytona when the code being run is untrusted.
+there. Use E2B, Luxor, Runta, GMI Cloud, InstaBox, Tensorlake, Daytona or Sandcovery when the code being run is untrusted.
 
 | Setting (Settings → Sandbox) | Default | Meaning |
 | --- | --- | --- |

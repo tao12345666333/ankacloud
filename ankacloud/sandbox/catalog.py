@@ -352,6 +352,34 @@ DAYTONA = ProviderKind(
     ),
 )
 
+SANDCOVERY = ProviderKind(
+    kind="sandcovery",
+    label="Sandcovery",
+    # Sandcovery is one API over many sandbox providers: a slug such as
+    # sandcovery/2x4 routes to the cheapest (or fastest / most reliable)
+    # provider and falls back when a create fails. The API offers commands,
+    # files, ports, pause/resume and TTL extension; a routed provider that
+    # cannot pause answers 422 unsupported. No ``sizing``: the size comes from
+    # the slug (``<provider>/<vcpu>x<ramGiB>``), not from create arguments.
+    capabilities=frozenset({"pause", "files", "fs_home", "ports", "shell_sudo",
+                            "exec_env", "resize", "templates"}),
+    default_template="",
+    settings=(
+        Setting("api_key", "API key", secret=True,
+                help="Sandcovery API key (ak_...). Empty falls back to SANDCOVERY_API_KEY."),
+        Setting("base_url", "API endpoint", default="https://www.sandcovery.com",
+                endpoint=True),
+        Setting("slug", "Slug (size and routing)", default="sandcovery/2x4",
+                help="Provider and size, e.g. sandcovery/2x4 (auto-route, cheapest), "
+                     "sandcovery/2x4:fastest, sandcovery/2x4:most-reliable, or one "
+                     "provider such as ec2/2x4. The slug fixes the machine size."),
+        Setting("image", "Image",
+                help="OCI image reference. Empty uses the routed provider's default image."),
+        Setting("default", "Default provider", kind="bool", default="0", row_field="is_default",
+                help="Used for every sandbox whose project does not pick a provider."),
+    ),
+)
+
 #: The agent image the Docker kind starts unless a project or the provider row
 #: names another one. Built from deploy/docker/Dockerfile and published on
 #: every release.
@@ -386,7 +414,7 @@ DOCKER = ProviderKind(
 
 #: The verified kinds a provider row can be based on.
 VERIFIED: dict[str, ProviderKind] = {
-    k.kind: k for k in (E2B, LUXOR, RUNTA, GMI, INSTABOX, TENSORLAKE, DAYTONA, DOCKER)
+    k.kind: k for k in (E2B, LUXOR, RUNTA, GMI, INSTABOX, TENSORLAKE, DAYTONA, SANDCOVERY, DOCKER)
 }
 
 #: Prefix for user-declared kinds: ``custom:<base-kind>``. A row of such a kind
