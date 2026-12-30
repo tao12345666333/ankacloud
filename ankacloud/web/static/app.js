@@ -2153,7 +2153,7 @@ async function renderGeneralSettings(pane, meta) {
     h("label", { class: "check" }, archivedToggle));
 
   const shortcuts = [
-    ["New thread", ["N"]], ["Search threads", ["/"]], ["Send message", ["⌘", "↵"]],
+    ["New thread", ["N"]], ["Search threads", ["/"]], ["Send message", ["Ctrl/⌘", "↵"]],
     ["New line", ["↵"]], ["Close menu / dialog", ["Esc"]],
   ];
   const keyRow = h("div", { class: "card-body tight" }, shortcuts.map(([label, keys]) =>
