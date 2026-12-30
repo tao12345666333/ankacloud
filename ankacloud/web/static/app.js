@@ -2464,6 +2464,7 @@ function openSandboxProviderEditor(pane, v, spec, catalogKinds) {
   const ping = h("button", { class: "btn btn-outline btn-sm", type: "button",
     html: `${icon("cube")}<span>${needsKey ? "Check API key" : "Test connection"}</span>` });
   ping.onclick = async () => {
+    err.textContent = "";
     const settings = collectSettings(fields, activeSpec);
     if (needsKey && !settings.api_key) { err.textContent = "Enter an API key first"; return; }
     ping.disabled = true;
