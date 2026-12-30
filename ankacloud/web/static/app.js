@@ -23,7 +23,7 @@ const HISTORY_TURNS = 40;
 const state = {
   threads: [], home: null, projects: [], providers: [], github: null, skills: [], mcpServers: [], bindingMode: null,
   board: [],
-  loaded: PAGE_SIZE, showArchived: false, query: "",
+  loaded: PAGE_SIZE, showArchived: localStorage.getItem("ankacloud.showArchived") === "1", query: "",
   collapsed: new Set(JSON.parse(localStorage.getItem("ankacloud.collapsed") || "[]")),
   currentId: null, currentThread: null,
   running: false, sending: false, turn: null, toolGroup: null, lastBubble: null, lastSeq: 0, es: null,
@@ -2107,7 +2107,12 @@ async function renderGeneralSettings(pane, meta) {
     seg);
 
   const archivedToggle = h("input", { type: "checkbox", checked: state.showArchived });
-  archivedToggle.onchange = () => { state.showArchived = archivedToggle.checked; state.loaded = PAGE_SIZE; refreshThreads(); };
+  archivedToggle.onchange = () => {
+    state.showArchived = archivedToggle.checked;
+    try { localStorage.setItem("ankacloud.showArchived", archivedToggle.checked ? "1" : "0"); } catch {}
+    state.loaded = PAGE_SIZE;
+    refreshThreads();
+  };
   const archivedRow = h("div", { class: "list-row" },
     h("div", { class: "lr-main" },
       h("div", { class: "lr-title", text: "Show archived threads" }),
