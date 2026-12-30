@@ -1304,6 +1304,31 @@ async def test_speed_metrics_absent_when_nothing_streamed(service, store):
     assert msg is not None and "speed" not in msg
 
 
+async def test_speed_tracker_reasoning_does_not_reset_ttft():
+    """Reasoning frames belong to the same response wait; TTFT spans them."""
+    from ankacloud.threads import _SpeedTracker
+
+    class Clock:
+        def __init__(self):
+            self.t = 1.0
+
+        def time(self):
+            return self.t
+
+    tracker = _SpeedTracker()
+    clock = Clock()
+    tracker._loop = clock
+    tracker._mark = 0.0
+    tracker.on_frame({"type": "reasoning", "content": "think"})
+    clock.t = 3.0
+    tracker.on_frame({"type": "chunk", "content": "hi"})
+    clock.t = 4.0
+    tracker.on_frame({"type": "chunk", "content": " there"})
+    seg, = tracker.metrics()
+    assert seg["ttft_ms"] == 3000
+    assert seg["chars"] == 8
+
+
 async def test_speed_tracker_ttft_covers_the_wait_not_the_gap():
     """TTFT runs from the request to the first token; the rate excludes it."""
     from ankacloud.threads import _SpeedTracker
