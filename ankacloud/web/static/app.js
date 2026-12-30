@@ -1151,6 +1151,7 @@ function scrollToBottom(force, instant) {
 }
 
 function showWelcome() {
+  showThreadView();
   state.currentId = null;
   state.currentThread = null;
   if (state.es) { state.es.close(); state.es = null; }
@@ -1176,6 +1177,7 @@ function showWelcome() {
   msgs.appendChild(empty);
   setRunning(false);
   updateComposer();
+  renderSidebarActive();
 }
 
 async function selectThread(id) {
