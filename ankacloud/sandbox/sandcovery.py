@@ -84,11 +84,14 @@ export HOME={AGENT_HOME}
 export XDG_CONFIG_HOME="$HOME/.config"
 export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 mkdir -p "$HOME/.config/ankaloop"
-if ! command -v git >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+missing=""
+command -v git >/dev/null 2>&1 || missing="$missing git"
+command -v curl >/dev/null 2>&1 || missing="$missing curl"
+if [ -n "$missing" ] && command -v apt-get >/dev/null 2>&1; then
   if [ "$(id -u)" -eq 0 ]; then
-    apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git || true
+    apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $missing || true
   elif command -v sudo >/dev/null 2>&1; then
-    sudo apt-get update -qq && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git || true
+    sudo apt-get update -qq && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $missing || true
   fi
 fi
 VENV={VENV_DIR}
@@ -98,7 +101,11 @@ elif command -v anka >/dev/null 2>&1; then
   ANKA="$(command -v anka)"
 else
   if ! command -v uv >/dev/null 2>&1; then
-    curl -LsSf https://astral.sh/uv/install.sh | sh
+    if command -v curl >/dev/null 2>&1; then
+      curl -LsSf https://astral.sh/uv/install.sh | sh
+    elif command -v python3 >/dev/null 2>&1; then
+      python3 -c 'import urllib.request; print(urllib.request.urlopen("https://astral.sh/uv/install.sh").read().decode())' | sh
+    fi
   fi
   UV="$(command -v uv || echo "$HOME/.local/bin/uv")"
   if command -v python3 >/dev/null 2>&1; then

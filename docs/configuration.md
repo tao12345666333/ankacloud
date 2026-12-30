@@ -242,12 +242,15 @@ default) and fall back to the next one when a create fails; the slug fixes the m
 project's vCPU / RAM fields do not apply. An optional **Image** setting maps to the API's OCI
 `image` (empty uses the routed provider's default).
 
-- Commands, files, ports, pause/resume and TTL extension all go through the same API. A routed
-  provider that cannot pause answers `422 unsupported`; the default routing picked a provider with
-  pause and ports during verification (runcloud).
+- Commands, files, ports, pause/resume and TTL extension all go through the same API, but what a
+  routed provider supports varies (`GET /api/v1/providers/{name}` lists its features). During
+  verification `sandcovery/2x4` and `:most-reliable` picked runcloud (pause, ports and extend),
+  while `:fastest` fell back to modal (ports, but no pause or extend). A provider that cannot pause
+  answers `422 unsupported`; one that cannot extend is logged and the sandbox keeps its current
+  TTL.
 - The adapter creates `/home/user` (the agent layout's home), pins `HOME` / `XDG_CONFIG_HOME`
-  there, and installs `git` with apt in the bootstrap when the routed image lacks it. `anka serve`
-  is installed with `uv` at create time, like the other non-template providers.
+  there, and installs `git` and `curl` with apt in the bootstrap when the routed image lacks
+  them. `anka serve` is installed with `uv` at create time, like the other non-template providers.
 - Port previews are private: the adapter returns the port's host
   (`https://<sandbox-id>-<port>.sandcovery.app`, derived from the sandbox id) and sends the
   port's `machine_token` in the `X-Sandcovery-Preview-Token` header for the agent and `/portal/`.

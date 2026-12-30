@@ -166,6 +166,13 @@ async def test_sandcovery_create_posts_slug_env_and_starts_the_runtime(monkeypat
     assert config_writes[0]["headers"]["Content-Type"] == "application/octet-stream"
 
 
+def test_sandcovery_bootstrap_handles_images_without_git_or_curl():
+    script = sandcovery.RUNTIME_SCRIPT
+    assert "command -v git" in script and "command -v curl" in script
+    assert "apt-get install" in script
+    assert "urllib.request" in script
+
+
 async def test_sandcovery_create_kills_the_sandbox_when_setup_fails(monkeypatch):
     fake = FakeSandcovery()
     fake.on("POST", "/api/v1/sandboxes", _response(_sandbox("sbx_abc"), status=201))
