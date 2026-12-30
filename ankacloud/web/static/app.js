@@ -1656,13 +1656,23 @@ function paintStreaming() {
   });
 }
 
-function finishStreaming() {
+function finishStreaming({ discardEmpty = false } = {}) {
   if (!state.turn) return;
-  const { text, id } = state.turn;
+  const { text, id, turnEl } = state.turn;
   let el = state.turn.el;
   if (!el.isConnected) {
-    el = state.turn.turnEl.querySelector(":scope > .agent-block > .answer > .agent-text");
+    el = turnEl.querySelector(":scope > .agent-block > .answer > .agent-text");
     state.turn.el = el;
+  }
+  if (!text.trim() && discardEmpty) {
+    // Failed and cancelled turns already carry their notice; an empty answer
+    // box with a Copy button is noise.
+    el.closest(".answer")?.remove();
+    const block = turnEl.querySelector(":scope > .agent-block");
+    if (block && !block.children.length) turnEl.remove();
+    state.turn = null;
+    state.lastBubble = null;
+    return;
   }
   el.classList.remove("streaming");
   el.innerHTML = text.trim() ? renderMarkdown(text) : `<span class="muted">(no text output)</span>`;
@@ -1791,7 +1801,7 @@ function applyEvent(ev, { replay = false } = {}) {
         addNotice("warn", escapeHtml(p.error || JSON.stringify(p)), ev.turn_id);
         break;
       }
-      if (state.turn) finishStreaming();
+      if (state.turn) finishStreaming({ discardEmpty: true });
       addNotice("error", escapeHtml(p.error || JSON.stringify(p)), ev.turn_id);
       setRunning(false);
       if (!replay) setThreadAgentState("error");
@@ -1807,7 +1817,7 @@ function applyEvent(ev, { replay = false } = {}) {
       if (!replay) setThreadAgentState("running");
       break;
     case "turn.cancelled":
-      if (state.turn) finishStreaming();
+      if (state.turn) finishStreaming({ discardEmpty: true });
       addNotice("muted", "Cancelled.", ev.turn_id);
       setRunning(false);
       if (!replay) setThreadAgentState("idle");
