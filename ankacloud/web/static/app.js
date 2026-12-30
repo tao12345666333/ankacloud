@@ -455,6 +455,8 @@ function onGlobalKey(e) {
                  document.activeElement?.isContentEditable;
   if (e.key === "Escape") document.body.classList.remove("drawer-open");
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+  // An open dialog owns the keyboard: N would replace it with New thread.
+  if (!$("modal-overlay").hidden) return;
   if (e.key === "n" || e.key === "N") { e.preventDefault(); newThreadFlow(); }
   if (e.key === "/") { e.preventDefault(); $("thread-search").focus(); }
 }
