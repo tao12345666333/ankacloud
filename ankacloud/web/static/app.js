@@ -1359,6 +1359,18 @@ function setRunning(running) {
   updateComposer();
 }
 
+/* The header's status pill is part of the cached thread object; a turn
+   changes agent_state without reloading the page, so keep the header (and
+   the sidebar row) in step with the live events. */
+function setThreadAgentState(agentState) {
+  const t = state.currentThread;
+  if (!t || state.route.name !== "threads" || state.currentId !== t.id) return;
+  if (t.agent_state === agentState) return;
+  t.agent_state = agentState;
+  renderThreadHeader(t);
+  refreshThreads();
+}
+
 function updateComposer() {
   const cur = state.currentThread || state.threads.find((x) => x.id === state.currentId);
   const archived = !!(cur && cur.archived_at);
@@ -1691,6 +1703,7 @@ function applyEvent(ev, { replay = false } = {}) {
     case "turn.start":
       if (state.turn) finishStreaming();
       startStreaming(ev.turn_id);
+      if (!replay) { setRunning(true); setThreadAgentState("running"); }
       break;
     case "chunk": {
       if (!state.turn) startStreaming(ev.turn_id, { fromChunk: true });
@@ -1763,11 +1776,13 @@ function applyEvent(ev, { replay = false } = {}) {
       }
       setAnswerSpeed(streamed || prev?.closest(".answer"), p.speed);
       setRunning(false);
+      if (!replay) setThreadAgentState("idle");
       break;
     }
     case "turn.complete":
       if (state.turn) finishStreaming();
       setRunning(false);
+      if (!replay) setThreadAgentState("idle");
       break;
     case "turn.error": {
       // A retryable error means the event stream was interrupted while the
@@ -1780,6 +1795,7 @@ function applyEvent(ev, { replay = false } = {}) {
       if (state.turn) finishStreaming();
       addNotice("error", escapeHtml(p.error || JSON.stringify(p)), ev.turn_id);
       setRunning(false);
+      if (!replay) setThreadAgentState("error");
       break;
     }
     case "turn.recovering":
@@ -1789,11 +1805,13 @@ function applyEvent(ev, { replay = false } = {}) {
       // terminal event arrives.
       addNotice("warn", escapeHtml(p.error || "Event stream interrupted; still polling the turn…"), ev.turn_id);
       setRunning(true);
+      if (!replay) setThreadAgentState("running");
       break;
     case "turn.cancelled":
       if (state.turn) finishStreaming();
       addNotice("muted", "Cancelled.", ev.turn_id);
       setRunning(false);
+      if (!replay) setThreadAgentState("idle");
       break;
     case "thread.archived":
       addNotice("muted", "Thread archived — the sandbox was destroyed.", ev.turn_id);
@@ -1820,6 +1838,7 @@ function applyEvent(ev, { replay = false } = {}) {
       $("msgs").innerHTML = "";
       addNotice("muted", "New session — previous context cleared, memory kept.");
       setRunning(false);
+      if (!replay) setThreadAgentState("idle");
       refreshThreads();
       break;
     }
@@ -1876,7 +1895,7 @@ async function send() {
     const homeReset = state.currentId === HOME_ID && (first === "/clear" || first === "/reset");
     try {
       await api(`/api/threads/${state.currentId}/messages`, { method: "POST", body: JSON.stringify({ content: text }) });
-      if (!homeReset) { setRunning(true); thinkingEl(); }
+      if (!homeReset) { setRunning(true); setThreadAgentState("running"); thinkingEl(); }
       refreshThreads();
     } catch (e) {
       $("input").value = text; autosize();
