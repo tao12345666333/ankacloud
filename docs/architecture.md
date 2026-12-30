@@ -181,11 +181,14 @@ through `https://www.sandcovery.com/api/v1`. The slug fixes the machine size, so
 declares no `sizing`. Its agent port is reached through the sandbox's own host on
 `sandcovery.app` with a per-port `machine_token` in `X-Sandcovery-Preview-Token` (the token stays
 valid until the box is deleted); a routed provider that cannot pause answers `422 unsupported`.
-The adapter pins `HOME`/`XDG_CONFIG_HOME` to `/home/user` and installs `git` and `curl` in the
-bootstrap when the image lacks them. Sandboxes are named `ankacloud-<instance>-*` where the
-instance segment is derived from this control plane's instance id; the orphan sweep only considers
-that prefix, leaving the user's own sandboxes, another control plane's sandboxes and legacy
-untagged ones alone.
+The adapter creates `/home/user` owned by the login user (unprivileged routed providers get a
+`sudo chown`), pins `HOME`/`XDG_CONFIG_HOME` there and installs `git` and `curl` in the bootstrap
+when the image lacks them. Agent calls repeat the sandbox key in `X-API-Key` because some routed
+preview proxies (InstaBox) drop `Authorization`, and an exec rejected by a provider's foreground
+limit is retried with the timeout the error names. Sandboxes are named `ankacloud-<instance>-*`
+where the instance segment is derived from this control plane's instance id; the orphan sweep only
+considers that prefix, leaving the user's own sandboxes, another control plane's sandboxes and
+legacy untagged ones alone.
 
 Docker is a local runtime, not an isolation boundary: containers share the host kernel and its
 Docker daemon. It publishes only the agent port, so `/portal/` preview URLs are unavailable, and it

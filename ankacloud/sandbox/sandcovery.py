@@ -43,6 +43,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import re
 import shlex
 import time
 import uuid
@@ -187,6 +188,21 @@ def _idempotency_headers(extra: dict[str, str] | None = None) -> dict[str, str]:
     return headers
 
 
+def _lower_exec_timeout(exc: SandcoveryError, limit: int) -> int:
+    """The retry timeout for a 422 exec rejection, or ``limit`` to stop."""
+    if exc.status != 422 or exc.code != "unsupported":
+        return limit
+    match = re.search(r"timeout_seconds\D*(\d+)", exc.message)
+    if match:
+        value = int(match.group(1))
+        if 0 < value < limit:
+            return value
+    for candidate in (600, 300, 60):
+        if candidate < limit:
+            return candidate
+    return limit
+
+
 def _timestamp(raw: object) -> float | None:
     if not isinstance(raw, str) or not raw:
         return None
@@ -265,6 +281,14 @@ class SandcoverySandbox(SandboxHandle):
         token = self._token(port)
         return {TOKEN_HEADER: token} if token else {}
 
+    def api_key_headers(self, api_key: str) -> dict[str, str]:
+        """Some routed providers' preview proxy (InstaBox) drops Authorization.
+
+        ``anka serve`` also authenticates with ``X-API-Key``, so send the key
+        there as well and the proxy cannot lose it.
+        """
+        return {"X-API-Key": api_key} if api_key else {}
+
     async def expose(self, port: int, *, ttl: float = 3600) -> str:
         """Return the port's public URL and remember its preview token."""
         preview = await _json_request(
@@ -305,13 +329,27 @@ class SandcoverySandbox(SandboxHandle):
                   envs: dict[str, str] | None = None) -> CommandResult:
         env = {**(envs or {}), "HOME": AGENT_HOME, "XDG_CONFIG_HOME": f"{AGENT_HOME}/.config"}
         limit = max(1, min(int(timeout), MAX_EXEC_SECONDS))
-        body: dict = {"command": cmd, "timeout_seconds": limit, "env": env,
-                      "cwd": cwd or AGENT_HOME}
-        result = await _json_request(
-            self._api_key, self._base_url, "POST",
-            f"{API_PREFIX}/sandboxes/{self._sandbox_id}/exec",
-            body=body, timeout=float(limit) + 120.0,
-        )
+        while True:
+            body: dict = {"command": cmd, "timeout_seconds": limit, "env": env,
+                          "cwd": cwd or AGENT_HOME}
+            try:
+                result = await _json_request(
+                    self._api_key, self._base_url, "POST",
+                    f"{API_PREFIX}/sandboxes/{self._sandbox_id}/exec",
+                    body=body, timeout=float(limit) + 120.0,
+                )
+                break
+            except SandcoveryError as exc:
+                # A routed provider can cap a foreground command below the
+                # request (InstaBox: 600 s). The API rejects it before running
+                # anything, so retry with the limit it names.
+                lowered = _lower_exec_timeout(exc, limit)
+                if lowered < limit:
+                    logger.info("sandcovery: retrying exec with timeout %ss (%s)",
+                                lowered, exc.message)
+                    limit = lowered
+                    continue
+                raise
         exit_code = int(result.get("exit_code", 1))
         if result.get("timed_out"):
             exit_code = 124
@@ -499,10 +537,14 @@ class SandcoverySandboxProvider:
                 data = await self._wait_running(sandbox_id, timeout=300.0)
             handle = self._handle(data, template=image)
             # The agent layout assumes /home/user; routed providers may run as
-            # root or as an unprivileged user with sudo.
+            # root or as an unprivileged user with sudo. Create it writable by
+            # the login user either way (InstaBox runs as uid 1000, and its
+            # files API writes as that user).
             prepared = await handle.run(
-                f"mkdir -p {shlex.quote(AGENT_HOME)} || "
-                f"sudo mkdir -p {shlex.quote(AGENT_HOME)}",
+                f"mkdir -p {shlex.quote(AGENT_HOME)} 2>/dev/null && "
+                f"[ -w {shlex.quote(AGENT_HOME)} ] || "
+                f"(sudo mkdir -p {shlex.quote(AGENT_HOME)} && "
+                f"sudo chown \"$(id -u):$(id -g)\" {shlex.quote(AGENT_HOME)})",
                 timeout=60, cwd="/",
             )
             if not prepared.ok:

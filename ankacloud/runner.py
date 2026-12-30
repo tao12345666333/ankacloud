@@ -77,20 +77,6 @@ def _error_detail(resp: httpx.Response):
         return None
 
 
-def _agent_headers(sandbox, api_key: str) -> dict[str, str]:
-    """Auth headers for the sandbox's ``anka serve``.
-
-    ``Authorization: Bearer`` is the standard form; a provider whose preview
-    proxy drops that header (Daytona) also asks for the key in another header
-    through ``SandboxHandle.api_key_headers``.
-    """
-    headers = {"Authorization": f"Bearer {api_key}", **sandbox.traffic_headers}
-    extra = getattr(sandbox, "api_key_headers", None)
-    if callable(extra):
-        headers.update(extra(api_key))
-    return headers
-
-
 def session_cwd(thread: dict) -> str:
     """Per-thread session cwd: the repo when one is attached, else $HOME."""
     if thread.get("project_id") or thread.get("repo_url"):
@@ -140,6 +126,23 @@ def with_thread_skills(text: str, skills: list[str] | None) -> str:
 def thread_url(config: Config, thread_id: str) -> str:
     """Value for the Ankacloud-Thread trailer (§5)."""
     return thread_link(config.public_url, thread_id)
+
+
+def _agent_headers(sandbox, api_key: str, *, authorization: bool = True) -> dict[str, str]:
+    """Headers for a call to the sandbox's agent API.
+
+    ``traffic_headers`` carries provider proxy tokens; ``api_key_headers`` can
+    repeat the agent key in a header a proxy cannot strip. ``authorization``
+    adds the standard bearer header; an AnkaloopClient call may pass
+    ``authorization=False`` because the client adds it from ``api_key``.
+    """
+    headers = dict(sandbox.traffic_headers)
+    extra = getattr(sandbox, "api_key_headers", None)
+    if extra is not None:
+        headers.update(extra(api_key or ""))
+    if authorization and api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    return headers
 
 
 class AgentRunner:
@@ -876,7 +879,7 @@ class AgentRunner:
         if sandbox is None:
             raise SteerUnavailable("sandbox is not running")
         await self._ensure_agent_url(sandbox, thread, reused=True)
-        headers = _agent_headers(sandbox, api_key)
+        headers = _agent_headers(sandbox, api_key, authorization=True)
         url = f"{sandbox.agent_url}/api/v1/sessions/{thread['id']}/steer"
         try:
             async with httpx.AsyncClient(timeout=30) as client:
@@ -915,7 +918,7 @@ class AgentRunner:
             if sandbox is None:
                 return None
             await self._ensure_agent_url(sandbox, thread, reused=True)
-        headers = _agent_headers(sandbox, api_key)
+        headers = _agent_headers(sandbox, api_key, authorization=True)
         url = f"{sandbox.agent_url}/api/v1/sessions/{thread['id']}/turns/{turn_id}"
         # Transport errors propagate to the caller: they are transient and the
         # recovery loop retries them until its deadline, then reports the real
@@ -947,7 +950,8 @@ class AgentRunner:
         except Exception as exc:
             logger.warning("timeline fetch: sandbox %s unreachable (%r)", thread["sandbox_id"], exc)
             return []
-        headers = _agent_headers(sandbox, thread.get("sandbox_api_key") or "")
+        headers = _agent_headers(sandbox, thread.get("sandbox_api_key") or "",
+                                 authorization=True)
         url = f"{sandbox.agent_url}/api/v1/sessions/{thread['id']}/timeline?limit={limit}"
         try:
             async with httpx.AsyncClient(timeout=30) as client:

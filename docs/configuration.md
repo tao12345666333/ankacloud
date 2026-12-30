@@ -248,16 +248,21 @@ project's vCPU / RAM fields do not apply. An optional **Image** setting maps to 
   while `:fastest` fell back to modal (ports, but no pause or extend). A provider that cannot pause
   answers `422 unsupported`; one that cannot extend is logged and the sandbox keeps its current
   TTL.
-- The adapter creates `/home/user` (the agent layout's home), pins `HOME` / `XDG_CONFIG_HOME`
-  there, and installs `git` and `curl` with apt in the bootstrap when the routed image lacks
-  them. `anka serve` is installed with `uv` at create time, like the other non-template providers.
+- The adapter creates `/home/user` (the agent layout's home, owned by the login user even when
+  the provider runs unprivileged), pins `HOME` / `XDG_CONFIG_HOME` there, and installs `git` and
+  `curl` with apt in the bootstrap when the routed image lacks them. `anka serve` is installed
+  with `uv` at create time, like the other non-template providers.
 - Port previews are private: the adapter returns the port's host
   (`https://<sandbox-id>-<port>.sandcovery.app`, derived from the sandbox id) and sends the
   port's `machine_token` in the `X-Sandcovery-Preview-Token` header for the agent and `/portal/`.
-  The stable host and token remain valid until the sandbox is deleted or the API key is revoked.
+  Some routed preview proxies (InstaBox) drop the `Authorization` header, so agent calls also
+  carry the sandbox key in `X-API-Key` (anka serve accepts both). The stable host and token remain
+  valid until the sandbox is deleted or the API key is revoked.
 - A sandbox ends at its TTL (60–86400 s, counted from create, paused time normally stops the
   clock). The reconciler extends a running turn with `POST /extend`; a provider that caps the TTL
-  lower answers `422 unsupported`, which the adapter logs and leaves to the current expiry.
+  lower answers `422 unsupported`, which the adapter logs and leaves to the current expiry. A
+  provider can also cap a foreground command (InstaBox: 600 s); the `422` names its limit and the
+  adapter retries once with that timeout.
 - The orphan sweep only deletes sandboxes named `ankacloud-<instance>-*`, where the instance
   segment is derived from this control plane's instance id; your own Sandcovery boxes, another
   control plane's sandboxes, and legacy untagged ones in the same organization are left alone.

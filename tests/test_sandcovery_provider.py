@@ -151,7 +151,9 @@ async def test_sandcovery_create_posts_slug_env_and_starts_the_runtime(monkeypat
     assert handle.template == "python:3.12"
 
     execs = fake.find("POST", "/api/v1/sandboxes/sbx_abc/exec")
-    assert "mkdir -p /home/user" in execs[0]["json"]["command"]
+    prep = execs[0]["json"]["command"]
+    assert "mkdir -p /home/user" in prep
+    assert "chown" in prep and "[ -w /home/user ]" in prep
     assert execs[0]["json"]["cwd"] == "/"
     assert "nohup bash /home/user/.ankacloud-runtime.sh" in execs[-1]["json"]["command"]
     runtime_env = execs[-1]["json"]["env"]
@@ -221,6 +223,33 @@ async def test_sandcovery_run_pins_home_and_reports_timeouts(monkeypatch):
     assert timed_out.exit_code == 124
 
 
+async def test_sandcovery_retries_exec_with_the_routed_provider_limit(monkeypatch):
+    fake = FakeSandcovery()
+    calls = {"n": 0}
+
+    def exec_route(call):
+        calls["n"] += 1
+        if call["json"]["timeout_seconds"] > 600:
+            return _response({
+                "error": "unsupported",
+                "message": "InstaBox runs a command for at most 10m, so set "
+                           "timeout_seconds to 600 or less.",
+            }, status=422)
+        return _response({"stdout": "ok", "stderr": "", "exit_code": 0,
+                          "duration_ms": 1, "timed_out": False})
+
+    fake.on("POST", "/api/v1/sandboxes/sbx_abc/exec", exec_route)
+    _install(monkeypatch, fake)
+    handle = SandcoverySandbox("sbx_abc", api_key="k",
+                               base_url="https://www.sandcovery.com")
+
+    result = await handle.run("echo hi", timeout=630)
+    assert result.ok and result.stdout == "ok"
+    timeouts = [c["json"]["timeout_seconds"]
+                for c in fake.find("POST", "/api/v1/sandboxes/sbx_abc/exec")]
+    assert timeouts == [630, 600]
+
+
 async def test_sandcovery_files_write_and_read(monkeypatch):
     fake = FakeSandcovery()
     fake.on("PUT", "/api/v1/sandboxes/sbx_abc/files/content", _response({"size": 3}))
@@ -242,6 +271,25 @@ async def test_sandcovery_files_write_and_read(monkeypatch):
             _response({"error": "not_found", "message": "missing"}, status=404))
     with pytest.raises(FileNotFoundError):
         await handle.files_read("/home/user/missing")
+
+
+def test_sandcovery_repeats_the_agent_key_in_x_api_key_header():
+    """InstaBox's preview proxy drops Authorization; anka serve takes X-API-Key."""
+    from ankacloud.runner import _agent_headers
+
+    handle = SandcoverySandbox("sbx_abc", api_key="k", base_url="https://www.sandcovery.com")
+    assert handle.api_key_headers("sand-ankaloop-key") == {"X-API-Key": "sand-ankaloop-key"}
+    assert handle.api_key_headers("") == {}
+    assert _agent_headers(handle, "sand-ankaloop-key") == {
+        "X-API-Key": "sand-ankaloop-key",
+        "Authorization": "Bearer sand-ankaloop-key",
+    }
+    handle._agent_token = "preview-tok"
+    assert _agent_headers(handle, "sand-ankaloop-key", authorization=True) == {
+        "X-Sandcovery-Preview-Token": "preview-tok",
+        "X-API-Key": "sand-ankaloop-key",
+        "Authorization": "Bearer sand-ankaloop-key",
+    }
 
 
 async def test_sandcovery_expose_returns_the_origin_and_its_token(monkeypatch):

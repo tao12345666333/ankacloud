@@ -86,6 +86,15 @@ class SandboxHandle:
         """
         return self.traffic_headers
 
+    def api_key_headers(self, api_key: str) -> dict[str, str]:
+        """Extra headers for authenticating to the agent API besides Authorization.
+
+        A provider whose proxy consumes or strips the standard ``Authorization``
+        header can repeat the key in one the agent server also accepts (anka
+        serve reads ``X-API-Key``).
+        """
+        return {}
+
     @property
     def template(self) -> str | None:
         """What the sandbox was created from (recorded, for the UI)."""
