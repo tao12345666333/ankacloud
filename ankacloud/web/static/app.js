@@ -835,9 +835,10 @@ async function renameThread(t) {
   if (!next || next === t.title) return;
   try {
     await api(`/api/threads/${t.id}/rename`, { method: "POST", body: JSON.stringify({ title: next }) });
+    t.title = next;
     if (state.currentId === t.id) {
       state.currentTitle = next;
-      $("sb-title").textContent = next;
+      if (state.currentThread) state.currentThread.title = next;
       renderThreadHeader(state.currentThread || t);
     }
     refreshThreads();
