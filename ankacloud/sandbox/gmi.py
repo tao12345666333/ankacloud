@@ -47,6 +47,7 @@ from datetime import datetime
 
 from sandbox_sdk import AsyncSandboxClient, AuthenticationError, NotFoundError
 
+from ..instance import is_owner, owner_metadata
 from .base import CommandResult, SandboxHandle, Unsupported
 from .catalog import GMI as SPEC
 
@@ -308,8 +309,9 @@ class GmiSandboxProvider:
     kind = SPEC.kind
     capabilities = SPEC.capabilities
 
-    def __init__(self, settings: dict) -> None:
+    def __init__(self, settings: dict, *, instance_id: str = "") -> None:
         self.settings = settings
+        self._instance_id = (instance_id or "").strip()
 
     def supports(self, capability: str) -> bool:
         return capability in self.capabilities
@@ -348,6 +350,7 @@ class GmiSandboxProvider:
                 # extends it while a turn runs).
                 timeout=max(60, min(int(timeout), MAX_LIFETIME_SECONDS)),
                 env_vars=envs,
+                metadata=owner_metadata(self._instance_id),
             )
             created_id = sandbox.sandbox_id
             await sandbox.wait_until_running(timeout=300)
@@ -427,13 +430,18 @@ class GmiSandboxProvider:
 
     async def list_unreferenced(self, referenced: set[str], *,
                                 min_age: float) -> list[str] | None:
-        """Live sandbox ids no thread owns, older than ``min_age``.
+        """Live sandbox ids this instance owns that no thread points at.
 
-        GMI lists exactly the actionable states (provisioning, running,
-        pausing, paused, resuming, updating, checkpointing, failed), so a
-        terminated sandbox never shows up. ``created_at`` guards a create that
-        has not recorded its id on the thread yet.
+        Only sandboxes whose metadata carries this control plane's instance id
+        are candidates; another control plane sharing the account (or a legacy
+        untagged sandbox) is never swept. GMI lists exactly the actionable
+        states (provisioning, running, pausing, paused, resuming, updating,
+        checkpointing, failed), so a terminated sandbox never shows up.
+        ``created_at`` guards a create that has not recorded its id on the
+        thread yet.
         """
+        if not self._instance_id:
+            return []
         client = self._client()
         cutoff = time.time() - min_age
         try:
@@ -443,6 +451,8 @@ class GmiSandboxProvider:
                 listing = await client.sandboxes.list(page=page, page_size=100)
                 for sandbox in listing.items:
                     if sandbox.sandbox_id in referenced:
+                        continue
+                    if not is_owner((sandbox.data or {}).get("metadata"), self._instance_id):
                         continue
                     created = _created_at(sandbox)
                     if created is None or created > cutoff:

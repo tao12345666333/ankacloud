@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import httpx
 import pytest
 
+from ankacloud.instance import INSTANCE_TAG
 from ankacloud.sandbox import instabox
 from ankacloud.sandbox.catalog import kind_spec
 from ankacloud.sandbox.instabox import InstaboxSandbox, InstaboxSandboxProvider
@@ -57,7 +58,7 @@ def _install(monkeypatch, fake: FakeInstabox) -> FakeInstabox:
 
 
 def _machine(machine_id="m_abc", *, state="running", created_at=None, template="agent-browser",
-             name="ankacloud-test"):
+             name="ankacloud-test", metadata=None):
     return {
         "id": machine_id,
         "name": name,
@@ -65,6 +66,7 @@ def _machine(machine_id="m_abc", *, state="running", created_at=None, template="
         "template": {"id": template, "version": "2026-12-17.t48ed459b"},
         "guestUser": "user",
         "createdAt": created_at or datetime.now(timezone.utc).isoformat(),
+        "metadata": dict(metadata or {}),
     }
 
 
@@ -128,7 +130,7 @@ async def test_instabox_create_posts_env_and_starts_the_runtime(monkeypatch):
     provider = InstaboxSandboxProvider({
         "api_key": "ibk_x", "template": "universal@2026-12-17",
         "vcpu": "4", "ram_mb": "8192",
-    })
+    }, instance_id="inst-a")
     envs = {"ANKA_API_KEY": "sandbox-key", "ANKACLOUD_THREAD_ID": "t-1"}
     handle = await provider.create(envs=envs, timeout=600, config_toml="[chat]\n")
 
@@ -137,6 +139,7 @@ async def test_instabox_create_posts_env_and_starts_the_runtime(monkeypatch):
     assert create["headers"]["Idempotency-Key"]
     assert create["api_key"] == "ibk_x"
     assert body["name"].startswith("ankacloud-")
+    assert body["metadata"] == {"ankacloud": "1", INSTANCE_TAG: "inst-a"}
     assert body["templateId"] == "universal"
     assert body["templateVersion"] == "2026-12-17"
     assert body["vcpus"] == 4 and body["memMiB"] == 8192
@@ -318,24 +321,30 @@ async def test_instabox_list_unreferenced_paginates_and_skips_young_machines(mon
     now = time.time()
     old = datetime.fromtimestamp(now - 1000, timezone.utc).isoformat()
     young = datetime.fromtimestamp(now - 60, timezone.utc).isoformat()
+    mine = {INSTANCE_TAG: "inst-a"}
 
     def list_machines(call):
         if call["params"].get("cursor"):
             return _response({"machines": [_machine("m_old2", state="suspended",
-                                                    created_at=old)], "nextCursor": None})
+                                                    created_at=old, metadata=mine)],
+                              "nextCursor": None})
         return _response({"machines": [
-            _machine("m_ref", created_at=old),
-            _machine("m_old", created_at=old),
-            _machine("m_young", created_at=young),
-            _machine("m_deleting", state="deleting", created_at=old),
+            _machine("m_ref", created_at=old, metadata=mine),
+            _machine("m_old", created_at=old, metadata=mine),
+            _machine("m_young", created_at=young, metadata=mine),
+            _machine("m_deleting", state="deleting", created_at=old, metadata=mine),
             # the user's own machine must never be swept
             _machine("m_user", name="dev-box", created_at=old),
-            _machine("m_noname", name="", created_at=old),
+            _machine("m_noname", name="", created_at=old, metadata=mine),
+            # another control plane's sandbox and a legacy untagged sandbox
+            _machine("m_other", created_at=old, metadata={INSTANCE_TAG: "inst-b"}),
+            _machine("m_legacy", created_at=old, metadata={"ankacloud": "1"}),
         ], "nextCursor": "page-2"})
 
     fake = FakeInstabox().on("GET", "/v1/machines", list_machines)
     _install(monkeypatch, fake)
-    provider = InstaboxSandboxProvider({"api_key": "k", "base_url": "https://api.instabox.sh"})
+    provider = InstaboxSandboxProvider(
+        {"api_key": "k", "base_url": "https://api.instabox.sh"}, instance_id="inst-a")
 
     orphans = await provider.list_unreferenced({"m_ref"}, min_age=900)
     assert orphans == ["m_old", "m_old2"]
@@ -345,11 +354,12 @@ async def test_instabox_list_unreferenced_paginates_and_skips_young_machines(mon
 async def test_instabox_list_unreferenced_skips_foreign_names_and_repeated_cursor(monkeypatch):
     now = time.time()
     old = datetime.fromtimestamp(now - 1000, timezone.utc).isoformat()
+    mine = {INSTANCE_TAG: "inst-a"}
     machines = [
-        _machine("m_old", created_at=old),
-        _machine("m_dup", name="ankacloud-dup", created_at=old),
+        _machine("m_old", created_at=old, metadata=mine),
+        _machine("m_dup", name="ankacloud-dup", created_at=old, metadata=mine),
         _machine("m_user", name="my-devbox", created_at=old),
-        _machine("m_similar", name="not-ankacloud-x", created_at=old),
+        _machine("m_similar", name="not-ankacloud-x", created_at=old, metadata=mine),
     ]
 
     def list_machines(call):
@@ -357,7 +367,76 @@ async def test_instabox_list_unreferenced_skips_foreign_names_and_repeated_curso
 
     fake = FakeInstabox().on("GET", "/v1/machines", list_machines)
     _install(monkeypatch, fake)
-    provider = InstaboxSandboxProvider({"api_key": "k", "base_url": "https://api.instabox.sh"})
+    provider = InstaboxSandboxProvider(
+        {"api_key": "k", "base_url": "https://api.instabox.sh"}, instance_id="inst-a")
 
     assert await provider.list_unreferenced(set(), min_age=900) == ["m_old", "m_dup"]
     assert len(fake.find("GET", "/v1/machines")) == 2
+
+
+async def test_instabox_orphan_sweep_skips_without_an_instance_id(monkeypatch):
+    fake = FakeInstabox()
+    _install(monkeypatch, fake)
+    provider = InstaboxSandboxProvider({"api_key": "k", "base_url": "https://api.instabox.sh"})
+
+    assert await provider.list_unreferenced(set(), min_age=900) == []
+    assert fake.calls == []
+
+
+async def test_two_control_planes_sharing_an_account_do_not_sweep_each_others_sandboxes(
+        tmp_path, monkeypatch, config, store):
+    """A temporary control plane with the same InstaBox key must sweep only
+    sandboxes tagged with its own instance id."""
+    from conftest import FakeRunner
+
+    from ankacloud.reconciler import Reconciler
+    from ankacloud.store import Store
+
+    other_store = Store(str(tmp_path / "other-control-plane.db"))
+    try:
+        svc_a = SandboxProviderService(store, config, lambda k: None)
+        svc_b = SandboxProviderService(other_store, config, lambda k: None)
+        for svc, name in ((svc_a, "production"), (svc_b, "temporary")):
+            svc.create({"name": name, "kind": "instabox", "is_default": True,
+                        "settings": {"api_key": "same-account-key"}})
+        inst_a, inst_b = svc_a.instance_id, svc_b.instance_id
+        assert inst_a and inst_b and inst_a != inst_b
+
+        now = time.time()
+        old = datetime.fromtimestamp(now - 1000, timezone.utc).isoformat()
+        machines = [
+            _machine("m_a_old", created_at=old, metadata={INSTANCE_TAG: inst_a}),
+            _machine("m_b_old", created_at=old, metadata={INSTANCE_TAG: inst_b}),
+            _machine("m_legacy", name="ankacloud-legacy", created_at=old,
+                     metadata={"ankacloud": "1"}),
+            _machine("m_user", name="dev-box", created_at=old),
+        ]
+        fake = FakeInstabox()
+        fake.on("GET", "/v1/machines", _response({"machines": machines, "nextCursor": None}))
+        for mid in ("m_a_old", "m_b_old", "m_legacy"):
+            op_id = f"op-del-{mid}"
+            fake.on("DELETE", f"/v1/machines/{mid}", lambda call, op=op_id, mid=mid: _response(
+                {"id": op, "machineId": mid, "state": "queued", "error": None}, status=202))
+            fake.on("GET", f"/v1/operations/{op_id}", _response(
+                {"id": op_id, "state": "succeeded", "error": None}))
+        _install(monkeypatch, fake)
+
+        # The temporary control plane sweeps first: A's and the legacy machine
+        # survive; only its own old unreferenced sandbox is terminated.
+        runner_b = FakeRunner(store=other_store)
+        runner_b.providers = svc_b
+        stats_b = await Reconciler(config, other_store, runner_b).tick()
+        deletes = [c["path"] for c in fake.calls if c["method"] == "DELETE"]
+        assert stats_b["orphaned"] == 1
+        assert deletes == ["/v1/machines/m_b_old"]
+
+        # Production sweeps next and terminates only its own old sandbox.
+        runner_a = FakeRunner(store=store)
+        runner_a.providers = svc_a
+        stats_a = await Reconciler(config, store, runner_a).tick()
+        deletes = [c["path"] for c in fake.calls if c["method"] == "DELETE"]
+        assert stats_a["orphaned"] == 1
+        assert deletes == ["/v1/machines/m_b_old", "/v1/machines/m_a_old"]
+        assert "/v1/machines/m_legacy" not in deletes
+    finally:
+        other_store.close()

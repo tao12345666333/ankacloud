@@ -34,9 +34,11 @@ against the live API (Free plan, default image ``tensorlake/ubuntu-minimal``):
 - ``timeout_secs`` cannot be patched after create (PATCH rejects unknown
   fields), so ``set_timeout`` renews the idle timer with a proxied management
   call instead — the documented way traffic keeps a sandbox awake.
-- orphan cleanup only considers sandboxes named ``ankacloud-*``: the project
-  may also hold the user's own ``tl sbx create`` machines, which must never be
-  swept.
+- orphan cleanup only considers sandboxes named ``ankacloud-<instance>-*``
+  where the instance segment is derived from this control plane's instance id:
+  the project may also hold the user's own ``tl sbx create`` machines, another
+  control plane's sandboxes, or legacy untagged ``ankacloud-*`` machines, which
+  must never be swept.
 """
 
 from __future__ import annotations
@@ -52,6 +54,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from ..instance import name_tag
 from .base import CommandResult, SandboxHandle
 from .catalog import TENSORLAKE as SPEC
 
@@ -402,8 +405,9 @@ class TensorlakeSandboxProvider:
     kind = SPEC.kind
     capabilities = SPEC.capabilities
 
-    def __init__(self, settings: dict) -> None:
+    def __init__(self, settings: dict, *, instance_id: str = "") -> None:
         self.settings = settings
+        self._instance_id = (instance_id or "").strip()
         self._api_key = str(settings.get("api_key") or "").strip()
         self._base_url = ((settings.get("base_url") or "").strip()
                           or DEFAULT_BASE_URL).rstrip("/")
@@ -462,6 +466,13 @@ class TensorlakeSandboxProvider:
                 )
             await asyncio.sleep(1.0)
 
+    def _owned_name(self) -> str:
+        suffix = uuid.uuid4().hex[:8]
+        tag = name_tag(self._instance_id)
+        if tag:
+            return f"{OWNED_NAME_PREFIX}{tag}-{suffix}"
+        return f"{OWNED_NAME_PREFIX}{suffix}"
+
     async def create(self, *, envs: dict[str, str], timeout: float,
                      template: str | None = None, network: dict | None = None,
                      config_toml: str | None = None, vcpu: int | None = None,
@@ -470,7 +481,7 @@ class TensorlakeSandboxProvider:
         requested_image = template if template is not None else self.default_template()
         cpu, mem = self._size(vcpu, ram_mb)
         body: dict = {
-            "name": f"{OWNED_NAME_PREFIX}{uuid.uuid4().hex[:8]}",
+            "name": self._owned_name(),
             "resources": {"cpus": cpu, "memory_mb": mem},
             "timeout_secs": max(60, int(timeout)),
             "exposed_ports": [AGENT_PORT],
@@ -607,6 +618,10 @@ class TensorlakeSandboxProvider:
 
     async def list_unreferenced(self, referenced: set[str], *,
                                 min_age: float) -> list[str] | None:
+        tag = name_tag(self._instance_id)
+        if not tag:
+            return []
+        owned_prefix = f"{OWNED_NAME_PREFIX}{tag}-"
         cutoff = time.time() - min_age
         orphans: list[str] = []
         seen_orphans: set[str] = set()
@@ -622,9 +637,10 @@ class TensorlakeSandboxProvider:
                 if not isinstance(sandbox, dict):
                     continue
                 # Only sandboxes this control plane created: the project may
-                # also hold the user's own `tl sbx create` machines, which
+                # also hold the user's own `tl sbx create` machines, another
+                # control plane's sandboxes, or legacy untagged ones, which
                 # must never be swept.
-                if not str(sandbox.get("name") or "").startswith(OWNED_NAME_PREFIX):
+                if not str(sandbox.get("name") or "").startswith(owned_prefix):
                     continue
                 sandbox_id = str(sandbox.get("id") or sandbox.get("sandbox_id") or "")
                 if not sandbox_id or sandbox_id in referenced or sandbox_id in seen_orphans:

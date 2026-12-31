@@ -6,7 +6,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 #: What a sandbox provider row stored before Tenki Sandbox became Luxor AI.
@@ -964,6 +964,24 @@ class Store:
         with self._lock:
             self._conn.execute("DELETE FROM settings WHERE key = ?", (key,))
             self._conn.commit()
+
+    def ensure_setting(self, key: str, factory: Callable[[], str]) -> str:
+        """Return a non-empty setting, creating and storing it once if missing."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT value FROM settings WHERE key = ?", (key,)
+            ).fetchone()
+            if row is not None and row["value"]:
+                return str(row["value"])
+            value = factory()
+            self._conn.execute(
+                "INSERT INTO settings(key, value, updated_at) VALUES (?, ?, ?)"
+                " ON CONFLICT(key) DO UPDATE SET value = excluded.value,"
+                " updated_at = excluded.updated_at",
+                (key, value, now()),
+            )
+            self._conn.commit()
+        return value
 
     # -- MCP servers -------------------------------------------------------
 

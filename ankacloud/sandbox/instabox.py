@@ -28,8 +28,10 @@ the live API (free plan, template ``agent-browser``):
   sets ``deleteAfterSeconds`` to one day as a backstop for a lost control-plane
   row, and ``set_timeout()`` renews an activity lease so an idle auto-pause
   cannot stop a silent LLM call during a long turn.
-- orphan cleanup only considers machines named ``ankacloud-*``: the account
-  may also hold the user's own machines, which must never be swept.
+- orphan cleanup only considers machines named ``ankacloud-*`` whose metadata
+  carries this control plane's instance id: the account may also hold the
+  user's own machines or another control plane's sandboxes (and legacy
+  untagged machines), which must never be swept.
 """
 
 from __future__ import annotations
@@ -43,6 +45,7 @@ from datetime import datetime
 
 import httpx
 
+from ..instance import is_owner, owner_metadata
 from .base import CommandResult, SandboxHandle
 from .catalog import INSTABOX as SPEC
 
@@ -350,8 +353,9 @@ class InstaboxSandboxProvider:
     kind = SPEC.kind
     capabilities = SPEC.capabilities
 
-    def __init__(self, settings: dict) -> None:
+    def __init__(self, settings: dict, *, instance_id: str = "") -> None:
         self.settings = settings
+        self._instance_id = (instance_id or "").strip()
 
     def supports(self, capability: str) -> bool:
         return capability in self.capabilities
@@ -401,7 +405,7 @@ class InstaboxSandboxProvider:
             "memMiB": mem,
             "vault": False,
             "deleteAfterSeconds": MACHINE_DELETE_AFTER_SECONDS,
-            "metadata": {"ankacloud": "1"},
+            "metadata": owner_metadata(self._instance_id),
         }
         if template_version:
             body["templateVersion"] = template_version
@@ -528,6 +532,8 @@ class InstaboxSandboxProvider:
 
     async def list_unreferenced(self, referenced: set[str], *,
                                 min_age: float) -> list[str] | None:
+        if not self._instance_id:
+            return []
         cutoff = time.time() - min_age
         orphans: list[str] = []
         seen_orphans: set[str] = set()
@@ -544,8 +550,11 @@ class InstaboxSandboxProvider:
                 if not isinstance(machine, dict):
                     continue
                 # Only machines this control plane created: the account may
-                # also hold the user's own machines, which must never be swept.
+                # also hold the user's own machines or another control plane's
+                # sandboxes, which must never be swept.
                 if not str(machine.get("name") or "").startswith(OWNED_NAME_PREFIX):
+                    continue
+                if not is_owner(machine.get("metadata"), self._instance_id):
                     continue
                 machine_id = str(machine.get("id") or "")
                 if not machine_id or machine_id in referenced or machine_id in seen_orphans:

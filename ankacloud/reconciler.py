@@ -11,12 +11,16 @@ Every tick, per thread with a sandbox:
                        already persisted, so a later message recreates the
                        sandbox and restores the session from the control plane
 
-Once a tick, account-wide: terminate every sandbox a provider still runs that
-no thread points at (``ORPHAN_SWEEP_SECONDS``). A thread row can go missing
-— an archived thread whose kill failed, a create whose ``_update`` never
-landed, a database restored from a backup — and such a sandbox is invisible
-to the per-thread loop below. Providers that cannot enumerate their sandboxes
-(E2B: its sandboxes carry their own TTL) are skipped.
+Once a tick, per configured account: terminate every sandbox this control
+plane's instance owns that no thread points at (``ORPHAN_SWEEP_SECONDS``). A
+thread row can go missing — an archived thread whose kill failed, a create
+whose ``_update`` never landed, a database restored from a backup — and such a
+sandbox is invisible to the per-thread loop below. Providers tag the sandboxes
+they create with the control plane's instance id (see ``instance.py``) and
+only return those in ``list_unreferenced``, so a temporary control plane
+sharing the same provider account cannot sweep another instance's sandboxes
+(legacy untagged sandboxes are left alone). Providers that cannot enumerate
+their sandboxes (E2B: its sandboxes carry their own TTL) are skipped.
 
 The timing settings come from ``sandbox/settings.py`` (Web UI first, env
 second), so changing them in the Web UI applies on the next tick.
@@ -38,7 +42,7 @@ logger = logging.getLogger(__name__)
 
 INTERVAL_SECONDS = 60
 
-#: How often the account-wide orphan sweep runs. It lists every sandbox of
+#: How often the instance-scoped orphan sweep runs. It lists every sandbox of
 #: every configured account, so it does not need to run every minute.
 ORPHAN_SWEEP_SECONDS = 600
 
