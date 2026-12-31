@@ -193,11 +193,19 @@ async def test_daytona_create_posts_lifecycle_and_starts_the_runtime(monkeypatch
     assert prepare["env"]["HOME"] == "/home/user"
     assert prepare["cwd"] == "/"
 
-    upload = fake.find("POST", "/sbx_abc/files/upload")[0]
-    assert upload["params"]["path"] == "/home/user/.config/ankaloop/config.toml"
-    assert upload["files"]["file"][1] == b"[chat]\n"
+    uploads = {u["params"]["path"]: u["files"]["file"][1]
+               for u in fake.find("POST", "/sbx_abc/files/upload")}
+    assert uploads["/home/user/.config/ankaloop/config.toml"] == b"[chat]\n"
+    # the daemon's env is kept on disk (0600) so a cold start can restart it
+    assert uploads["/home/user/.ankacloud-runtime.env"] == (
+        b"ANKACLOUD_THREAD_ID=t-1\nANKA_API_KEY=sandbox-key\n")
+    assert "/home/user/.ankacloud-runtime.env" in uploads[
+        "/home/user/.ankacloud-runtime.sh"].decode()
 
-    daemon = fake.find("POST", "/sbx_abc/processes")[1]["json"]
+    chmod = fake.find("POST", "/sbx_abc/processes")[1]["json"]
+    assert chmod["shellCommand"] == "chmod 600 /home/user/.ankacloud-runtime.env"
+
+    daemon = fake.find("POST", "/sbx_abc/processes")[2]["json"]
     assert "nohup bash /home/user/.ankacloud-runtime.sh" in daemon["shellCommand"]
     assert daemon["env"]["ANKA_API_KEY"] == "sandbox-key"
     assert daemon["env"]["HOME"] == "/home/user"
@@ -254,6 +262,33 @@ async def test_daytona_connect_resumes_a_paused_sandbox_and_version_errors(monke
     _install(monkeypatch, fake2)
     with pytest.raises(RuntimeError, match="is deleted"):
         await provider.connect("sbx_gone", timeout=5)
+
+
+async def test_daytona_connect_cold_starts_a_stopped_sandbox_and_restarts_the_runtime(monkeypatch):
+    statuses = iter(["stopped", "stopping", "running"])
+
+    def get_sandbox(call):
+        return _response(_sandbox("sbx_s", status=next(statuses)))
+
+    fake = FakeDaytona()
+    fake.on("GET", "/sandboxes/sbx_s", get_sandbox)
+    fake.on("POST", "/sandboxes/sbx_s/start",
+            _response({"id": "sbx_s", "status": "starting"}, status=202))
+    fake.on("POST", "/sbx_s/files/upload", _response(status=200))
+    fake.on("POST", "/sbx_s/processes", _response(_process("p_1"), status=201))
+    _install(monkeypatch, fake)
+
+    provider = DaytonaSandboxProvider({"api_key": "k"})
+    handle = await provider.connect("sbx_s", timeout=30)
+    assert handle.sandbox_id == "sbx_s"
+    assert fake.find("POST", "/sandboxes/sbx_s/start")
+
+    # stop -> start cold-boots: processes are gone, so the runtime must be
+    # started again (it reads its env from the file written at create time)
+    starts = fake.find("POST", "/sbx_s/processes")
+    assert len(starts) == 1
+    assert "nohup bash /home/user/.ankacloud-runtime.sh" in starts[0]["json"]["shellCommand"]
+    assert "ANKA_API_KEY" not in starts[0]["json"]["env"]
 
 
 async def test_daytona_run_waits_and_collects_stdout_and_stderr(monkeypatch):
