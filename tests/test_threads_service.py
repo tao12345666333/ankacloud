@@ -525,6 +525,63 @@ async def test_recover_turn_http_error_includes_status_and_body(config, store, m
         assert "sandbox said no" in str(err)
 
 
+async def test_recover_turn_allow_create_false_resolves_agent_url(
+    config, store, monkeypatch
+):
+    """Sweep recovery may get a handle without agent_url (InstaBox/Luxor).
+
+    The URL lives on the thread row; without restoring it the poll URL becomes
+    ``None/api/v1/...`` and every sweep tick fails with UnsupportedProtocol.
+    """
+    import httpx
+
+    import ankacloud.runner as runner_mod
+    from ankacloud.runner import AgentRunner
+    from conftest import FakeProvider, FakeProviderService
+
+    seen_urls: list[str] = []
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def get(self, url, headers=None):
+            seen_urls.append(url)
+            return httpx.Response(200, json={"status": "running"})
+
+    monkeypatch.setattr(runner_mod.httpx, "AsyncClient", Client)
+
+    provider = FakeProvider()
+    provider.sandbox.agent_url = None
+    runner = AgentRunner(config, FakeProviderService(provider), store=store)
+
+    store.create_thread(thread_id="t-saved-url", title="t", origin="web")
+    store.update_thread("t-saved-url", sandbox_id="sbx-1", sandbox_state="running",
+                        sandbox_api_key="key-1", agent_url="https://saved.example")
+    thread = store.get_thread("t-saved-url")
+    assert await runner.recover_turn(thread, "turn-1", allow_create=False) == {"status": "running"}
+    assert seen_urls[-1] == "https://saved.example/api/v1/sessions/t-saved-url/turns/turn-1"
+    assert provider.sandbox.agent_url == "https://saved.example"
+
+    # Without a recorded URL, expose the agent port and persist it on the row.
+    provider.sandbox.agent_url = None
+    store.create_thread(thread_id="t-no-url", title="t", origin="web")
+    store.update_thread("t-no-url", sandbox_id="sbx-1", sandbox_state="running",
+                        sandbox_api_key="key-1")
+    thread = store.get_thread("t-no-url")
+    assert await runner.recover_turn(thread, "turn-2", allow_create=False) == {"status": "running"}
+    exposed = "https://8080-fake.example"
+    assert seen_urls[-1] == f"{exposed}/api/v1/sessions/t-no-url/turns/turn-2"
+    assert provider.sandbox.agent_url == exposed
+    assert store.get_thread("t-no-url")["agent_url"] == exposed
+
+
 async def test_stream_drop_before_turn_start_marks_error(service, store):
     svc = service
     svc.runner.prompt = _stream_drop_prompt(None)

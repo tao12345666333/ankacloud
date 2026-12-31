@@ -867,6 +867,7 @@ class AgentRunner:
                 sandbox = await self._connect_or_lose(thread)
             if sandbox is None:
                 return None
+            await self._ensure_agent_url(sandbox, thread, reused=True)
         headers = {"Authorization": f"Bearer {api_key}", **sandbox.traffic_headers}
         url = f"{sandbox.agent_url}/api/v1/sessions/{thread['id']}/turns/{turn_id}"
         # Transport errors propagate to the caller: they are transient and the
