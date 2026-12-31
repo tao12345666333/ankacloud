@@ -32,6 +32,7 @@ Kills go through ``runner.kill_id`` which never resumes the sandbox first.
 
 import asyncio
 import logging
+import os
 
 from .config import Config
 from .runner import AgentRunner
@@ -63,7 +64,7 @@ class Reconciler:
         # When present, each tick also recovers turns orphaned by a control
         # -plane restart (see ThreadService.sweep_interrupted_turns).
         self.threads = threads
-        self.settings = SandboxSettings(store)
+        self.settings = SandboxSettings(store, os.environ.get)
         # Monotonic time of the last orphan sweep; None = never ran.
         self._swept_at: float | None = None
 
