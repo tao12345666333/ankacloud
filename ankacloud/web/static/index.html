@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>ankacloud</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#f7f5f0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#14130f" media="(prefers-color-scheme: dark)">
 <script>
   // Apply the saved theme before first paint so a dark-mode user never sees a
   // white flash. "system" (the default) simply follows prefers-color-scheme.
@@ -79,7 +82,6 @@
             <span class="meta" id="sb-meta"></span>
             <input id="portal-port" type="hidden">
             <button class="btn btn-ghost btn-sm" id="btn-reset" type="button" title="New session" aria-label="New session"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 4.5V9H9"/></svg><span>New session</span></button>
-            <button class="btn btn-ghost btn-sm" id="btn-cancel" type="button">Stop</button>
             <button class="icon-btn" id="thread-menu" aria-label="Thread actions" aria-haspopup="menu" type="button">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18" cy="12" r="1.4"/></svg>
             </button>

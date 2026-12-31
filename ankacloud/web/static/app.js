@@ -23,7 +23,7 @@ const HISTORY_TURNS = 40;
 const state = {
   threads: [], home: null, projects: [], providers: [], github: null, skills: [], mcpServers: [], bindingMode: null,
   board: [],
-  loaded: PAGE_SIZE, showArchived: false, query: "",
+  loaded: PAGE_SIZE, showArchived: localStorage.getItem("ankacloud.showArchived") === "1", query: "",
   collapsed: new Set(JSON.parse(localStorage.getItem("ankacloud.collapsed") || "[]")),
   currentId: null, currentThread: null,
   running: false, sending: false, turn: null, toolGroup: null, lastBubble: null, lastSeq: 0, es: null,
@@ -455,6 +455,8 @@ function onGlobalKey(e) {
                  document.activeElement?.isContentEditable;
   if (e.key === "Escape") document.body.classList.remove("drawer-open");
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+  // An open dialog owns the keyboard: N would replace it with New thread.
+  if (!$("modal-overlay").hidden) return;
   if (e.key === "n" || e.key === "N") { e.preventDefault(); newThreadFlow(); }
   if (e.key === "/") { e.preventDefault(); $("thread-search").focus(); }
 }
@@ -835,9 +837,10 @@ async function renameThread(t) {
   if (!next || next === t.title) return;
   try {
     await api(`/api/threads/${t.id}/rename`, { method: "POST", body: JSON.stringify({ title: next }) });
+    t.title = next;
     if (state.currentId === t.id) {
       state.currentTitle = next;
-      $("sb-title").textContent = next;
+      if (state.currentThread) state.currentThread.title = next;
       renderThreadHeader(state.currentThread || t);
     }
     refreshThreads();
@@ -1151,6 +1154,7 @@ function scrollToBottom(force, instant) {
 }
 
 function showWelcome() {
+  showThreadView();
   state.currentId = null;
   state.currentThread = null;
   if (state.es) { state.es.close(); state.es = null; }
@@ -1158,7 +1162,6 @@ function showWelcome() {
   $("tb-crumbs").innerHTML = "";
   $("sb-meta").innerHTML = "";
   $("btn-reset").hidden = true;
-  $("btn-cancel").hidden = true;
   $("thread-menu").hidden = true;
   const msgs = $("msgs");
   msgs.innerHTML = "";
@@ -1176,6 +1179,7 @@ function showWelcome() {
   msgs.appendChild(empty);
   setRunning(false);
   updateComposer();
+  renderSidebarActive();
 }
 
 async function selectThread(id) {
@@ -1335,7 +1339,6 @@ function renderThreadHeader(t) {
       (t.sandbox_id ? `<span class="crumb-sep">·</span><span class="mono" title="${escapeHtml(t.sandbox_id)}">${escapeHtml(String(t.sandbox_id).slice(0, 12))}</span>` : "");
   }
   $("btn-reset").hidden = !home;
-  $("btn-cancel").hidden = !state.running;
   $("thread-menu").hidden = false;
   // The port shortcut lives in the thread menu; the header keeps only actions.
   $("portal-port").value = "";
@@ -1352,8 +1355,19 @@ function setRunning(running) {
     // stops the view from following while the agent is still working.
     scrollToBottom(true);
   }
-  $("btn-cancel").hidden = !running;
   updateComposer();
+}
+
+/* The header's status pill is part of the cached thread object; a turn
+   changes agent_state without reloading the page, so keep the header (and
+   the sidebar row) in step with the live events. */
+function setThreadAgentState(agentState) {
+  const t = state.currentThread;
+  if (!t || state.route.name !== "threads" || state.currentId !== t.id) return;
+  if (t.agent_state === agentState) return;
+  t.agent_state = agentState;
+  renderThreadHeader(t);
+  refreshThreads();
 }
 
 function updateComposer() {
@@ -1642,13 +1656,23 @@ function paintStreaming() {
   });
 }
 
-function finishStreaming() {
+function finishStreaming({ discardEmpty = false } = {}) {
   if (!state.turn) return;
-  const { text, id } = state.turn;
+  const { text, id, turnEl } = state.turn;
   let el = state.turn.el;
   if (!el.isConnected) {
-    el = state.turn.turnEl.querySelector(":scope > .agent-block > .answer > .agent-text");
+    el = turnEl.querySelector(":scope > .agent-block > .answer > .agent-text");
     state.turn.el = el;
+  }
+  if (!text.trim() && discardEmpty) {
+    // Failed and cancelled turns already carry their notice; an empty answer
+    // box with a Copy button is noise.
+    el.closest(".answer")?.remove();
+    const block = turnEl.querySelector(":scope > .agent-block");
+    if (block && !block.children.length) turnEl.remove();
+    state.turn = null;
+    state.lastBubble = null;
+    return;
   }
   el.classList.remove("streaming");
   el.innerHTML = text.trim() ? renderMarkdown(text) : `<span class="muted">(no text output)</span>`;
@@ -1688,6 +1712,7 @@ function applyEvent(ev, { replay = false } = {}) {
     case "turn.start":
       if (state.turn) finishStreaming();
       startStreaming(ev.turn_id);
+      if (!replay) { setRunning(true); setThreadAgentState("running"); }
       break;
     case "chunk": {
       if (!state.turn) startStreaming(ev.turn_id, { fromChunk: true });
@@ -1760,11 +1785,13 @@ function applyEvent(ev, { replay = false } = {}) {
       }
       setAnswerSpeed(streamed || prev?.closest(".answer"), p.speed);
       setRunning(false);
+      if (!replay) setThreadAgentState("idle");
       break;
     }
     case "turn.complete":
       if (state.turn) finishStreaming();
       setRunning(false);
+      if (!replay) setThreadAgentState("idle");
       break;
     case "turn.error": {
       // A retryable error means the event stream was interrupted while the
@@ -1774,9 +1801,10 @@ function applyEvent(ev, { replay = false } = {}) {
         addNotice("warn", escapeHtml(p.error || JSON.stringify(p)), ev.turn_id);
         break;
       }
-      if (state.turn) finishStreaming();
+      if (state.turn) finishStreaming({ discardEmpty: true });
       addNotice("error", escapeHtml(p.error || JSON.stringify(p)), ev.turn_id);
       setRunning(false);
+      if (!replay) setThreadAgentState("error");
       break;
     }
     case "turn.recovering":
@@ -1786,11 +1814,13 @@ function applyEvent(ev, { replay = false } = {}) {
       // terminal event arrives.
       addNotice("warn", escapeHtml(p.error || "Event stream interrupted; still polling the turn…"), ev.turn_id);
       setRunning(true);
+      if (!replay) setThreadAgentState("running");
       break;
     case "turn.cancelled":
-      if (state.turn) finishStreaming();
+      if (state.turn) finishStreaming({ discardEmpty: true });
       addNotice("muted", "Cancelled.", ev.turn_id);
       setRunning(false);
+      if (!replay) setThreadAgentState("idle");
       break;
     case "thread.archived":
       addNotice("muted", "Thread archived — the sandbox was destroyed.", ev.turn_id);
@@ -1817,6 +1847,7 @@ function applyEvent(ev, { replay = false } = {}) {
       $("msgs").innerHTML = "";
       addNotice("muted", "New session — previous context cleared, memory kept.");
       setRunning(false);
+      if (!replay) setThreadAgentState("idle");
       refreshThreads();
       break;
     }
@@ -1873,7 +1904,7 @@ async function send() {
     const homeReset = state.currentId === HOME_ID && (first === "/clear" || first === "/reset");
     try {
       await api(`/api/threads/${state.currentId}/messages`, { method: "POST", body: JSON.stringify({ content: text }) });
-      if (!homeReset) { setRunning(true); thinkingEl(); }
+      if (!homeReset) { setRunning(true); setThreadAgentState("running"); thinkingEl(); }
       refreshThreads();
     } catch (e) {
       $("input").value = text; autosize();
@@ -1894,7 +1925,7 @@ function autosize() {
 }
 
 $("send").onclick = send;
-$("cancel").onclick = $("btn-cancel").onclick = async () => {
+$("cancel").onclick = async () => {
   if (!state.currentId) return;
   try { await api(`/api/threads/${state.currentId}/cancel`, { method: "POST", body: "{}" }); }
   catch (e) { toast(e.message, "error"); }
@@ -1940,20 +1971,25 @@ $("thread-menu").onclick = (e) => {
 };
 
 async function openPortDialog(threadId) {
-  const port = await showModal({
-    title: "Open sandbox port",
-    body: "Opens a port the agent started inside its sandbox (for example a dev server on 8000).",
-    input: $("portal-port").value || "8000",
-    okText: "Open",
-  });
-  const n = Number(String(port || "").trim());
-  if (!Number.isInteger(n) || n < 1 || n > 65535) {
-    if (port !== null) toast("Port must be a number between 1 and 65535", "error");
-    return;
+  let initial = $("portal-port").value || "8000";
+  for (;;) {
+    const port = await showModal({
+      title: "Open sandbox port",
+      body: "Opens a port the agent started inside its sandbox (for example a dev server on 8000).",
+      input: initial,
+      okText: "Open",
+    });
+    if (port === null) return;
+    const n = Number(String(port).trim());
+    if (Number.isInteger(n) && n >= 1 && n <= 65535) {
+      $("portal-port").value = String(n);
+      const t = token ? "?t=" + encodeURIComponent(token) : "";
+      window.open(`/portal/${threadId}/${n}/${t}`, "_blank");
+      return;
+    }
+    toast("Port must be a number between 1 and 65535", "error");
+    initial = String(port);
   }
-  $("portal-port").value = String(n);
-  const t = token ? "?t=" + encodeURIComponent(token) : "";
-  window.open(`/portal/${threadId}/${n}/${t}`, "_blank");
 }
 
 /* Bind skills to one thread: its sandbox gets those files, and every later
@@ -2104,7 +2140,12 @@ async function renderGeneralSettings(pane, meta) {
     seg);
 
   const archivedToggle = h("input", { type: "checkbox", checked: state.showArchived });
-  archivedToggle.onchange = () => { state.showArchived = archivedToggle.checked; state.loaded = PAGE_SIZE; refreshThreads(); };
+  archivedToggle.onchange = () => {
+    state.showArchived = archivedToggle.checked;
+    try { localStorage.setItem("ankacloud.showArchived", archivedToggle.checked ? "1" : "0"); } catch {}
+    state.loaded = PAGE_SIZE;
+    refreshThreads();
+  };
   const archivedRow = h("div", { class: "list-row" },
     h("div", { class: "lr-main" },
       h("div", { class: "lr-title", text: "Show archived threads" }),
@@ -2112,7 +2153,7 @@ async function renderGeneralSettings(pane, meta) {
     h("label", { class: "check" }, archivedToggle));
 
   const shortcuts = [
-    ["New thread", ["N"]], ["Search threads", ["/"]], ["Send message", ["⌘", "↵"]],
+    ["New thread", ["N"]], ["Search threads", ["/"]], ["Send message", ["Ctrl/⌘", "↵"]],
     ["New line", ["↵"]], ["Close menu / dialog", ["Esc"]],
   ];
   const keyRow = h("div", { class: "card-body tight" }, shortcuts.map(([label, keys]) =>
@@ -2456,6 +2497,7 @@ function openSandboxProviderEditor(pane, v, spec, catalogKinds) {
   const ping = h("button", { class: "btn btn-outline btn-sm", type: "button",
     html: `${icon("cube")}<span>${needsKey ? "Check API key" : "Test connection"}</span>` });
   ping.onclick = async () => {
+    err.textContent = "";
     const settings = collectSettings(fields, activeSpec);
     if (needsKey && !settings.api_key) { err.textContent = "Enter an API key first"; return; }
     ping.disabled = true;
@@ -2583,7 +2625,11 @@ async function openProjectEditor(pane, p) {
     ram: h("input", { class: "input", type: "number", min: "1", placeholder: "template", value: p && p.ram_mb != null ? p.ram_mb : "" }),
     provider: h("select", { class: "input" }, [
       h("option", { value: "", text: `Global default${globalDefault ? ` (${globalDefault.name})` : ""}` }),
-      ...providers.map((v) => h("option", { value: v.id, text: `${v.name} · ${v.model}`, selected: p && p.default_provider_id === v.id })),
+      ...providers.map((v) => {
+        const ms = v.models || [];
+        const dm = ms.find((m) => m.is_default) || ms[0];
+        return h("option", { value: v.id, text: dm ? `${v.name} · ${dm.model}` : v.name, selected: p && p.default_provider_id === v.id });
+      }),
     ]),
     sandboxProvider: h("select", { class: "input" }, [
       h("option", { value: "", text: `Global default${sbDefault ? ` (${sbDefault.name})` : ""}` }),

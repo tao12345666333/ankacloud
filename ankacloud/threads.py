@@ -266,6 +266,11 @@ class _SpeedTracker:
     def on_frame(self, frame: dict) -> None:
         """Record one relayed frame; chunk frames extend the open segment."""
         stamp = self._loop.time()
+        if frame.get("type") == "reasoning":
+            # Reasoning streams on its own channel while the same response is
+            # still being produced: it is not a new LLM call, so it must not
+            # move the wait start (TTFT) or close the answer segment.
+            return
         if frame.get("type") == "chunk" and frame.get("content"):
             seg = self._seg
             if seg is None:
@@ -275,7 +280,7 @@ class _SpeedTracker:
             seg["last"] = stamp
             return
         # Any other frame ends the open segment and starts the wait for the
-        # next response (tool call, reasoning, terminal, error).
+        # next response (tool call, terminal, error).
         self._close_segment()
         self._mark = stamp
 
