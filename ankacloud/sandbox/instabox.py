@@ -16,7 +16,10 @@ the live API (free plan, template ``agent-browser``):
   ``http.server`` and ``/proc/uptime`` survived suspend/resume), but a
   user-suspended machine rejects exec with ``409 machine_not_running``, so
   ``connect()`` resumes it first. A machine that paused itself on idle wakes
-  automatically when a command or file call arrives.
+  automatically when a command or file call arrives. A ``stopped`` machine
+  cold-boots on ``POST /start``: files stay, but running processes end, so
+  ``anka serve`` has to be started again (from the environment kept in
+  ``.ankacloud-runtime.env`` on the machine).
 - exec runs ``bash -lc`` as ``user`` in ``/data/home`` by default, caps
   ``timeoutSeconds`` at 600, and reports a timed-out command as exit code 124.
 - the files API accepts absolute paths and ``parents=true`` and can write
@@ -56,6 +59,9 @@ AGENT_HOME = "/home/user"
 VENV_DIR = "/home/user/anka-venv"
 RUNTIME_SCRIPT_PATH = "/home/user/.ankacloud-runtime.sh"
 RUNTIME_LOG = "/home/user/.ankacloud-bootstrap.log"
+#: The daemon's environment, kept on the machine so a cold start (stop ->
+#: start, which ends running processes) can start ``anka serve`` again.
+RUNTIME_ENV_PATH = "/home/user/.ankacloud-runtime.env"
 
 #: InstaBox caps one foreground exec at 10 minutes (background jobs have no limit).
 MAX_EXEC_SECONDS = 600
@@ -72,6 +78,11 @@ set -euo pipefail
 export HOME={AGENT_HOME}
 export XDG_CONFIG_HOME="$HOME/.config"
 export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+if [ -f {RUNTIME_ENV_PATH} ]; then
+  set -a
+  . {RUNTIME_ENV_PATH}
+  set +a
+fi
 mkdir -p "$HOME/.config/ankaloop"
 VENV={VENV_DIR}
 if [ -x "$VENV/bin/anka" ]; then
@@ -313,6 +324,16 @@ class InstaboxSandbox(SandboxHandle):
     async def start_daemon(self, script: str, *, path: str, log_path: str,
                            envs: dict[str, str] | None = None) -> None:
         await self.files_write(path, script)
+        if envs is not None:
+            # Keep the daemon's environment on the machine: a cold start from
+            # ``stopped`` ends the process, so connect() starts the script
+            # again and it re-reads this file.
+            env_file = "".join(
+                f"{key}={shlex.quote(str(value))}\n" for key, value in sorted(envs.items())
+            )
+            await self.files_write(RUNTIME_ENV_PATH, env_file)
+            await self.run(f"chmod 600 {shlex.quote(RUNTIME_ENV_PATH)}",
+                           timeout=30, cwd=AGENT_HOME)
         # The exec stream ends when the command's stdio closes, so detach the
         # daemon's streams; a suspended machine keeps it running (verified).
         await self.run(
@@ -458,6 +479,7 @@ class InstaboxSandboxProvider:
     async def connect(self, sandbox_id: str, *, timeout: float) -> InstaboxSandbox:
         deadline = time.monotonic() + max(1.0, timeout)
         machine: dict = {}
+        cold_started = False
         while True:
             machine = await _json_request(
                 self._api_key, self._base_url, "GET", f"/v1/machines/{sandbox_id}",
@@ -480,6 +502,7 @@ class InstaboxSandboxProvider:
                     headers=_idempotency_headers(), timeout=60.0,
                 )
                 operation_id = op.get("id")
+                cold_started = True
             elif state in ("creating", "starting", "resuming", "suspending", "stopping"):
                 operation_id = machine.get("operationId")
                 if not operation_id:
@@ -496,7 +519,14 @@ class InstaboxSandboxProvider:
                                       timeout=remaining)
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"instabox machine {sandbox_id} not running after {timeout}s")
-        return self._handle(machine, None)
+        handle = self._handle(machine, None)
+        if cold_started:
+            # stop -> start boots fresh: files stay, running processes end, so
+            # ``anka serve`` has to be started again (the runtime script
+            # re-reads the env file written at create time).
+            await handle.start_daemon(RUNTIME_SCRIPT, path=RUNTIME_SCRIPT_PATH,
+                                      log_path=RUNTIME_LOG)
+        return handle
 
     async def set_timeout(self, sandbox_id: str, *, timeout: float) -> None:
         """Renew the turn's activity lease so an idle auto-pause cannot fire.

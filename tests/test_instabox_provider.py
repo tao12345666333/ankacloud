@@ -165,6 +165,17 @@ async def test_instabox_create_posts_env_and_starts_the_runtime(monkeypatch):
                      if w["params"]["path"] == "/home/user/.config/ankaloop/config.toml"]
     assert config_writes and config_writes[0]["content"] == b"[chat]\n"
     assert config_writes[0]["params"]["parents"] == "true"
+    # the daemon's env is kept on the machine (0600) so a cold start can
+    # restart it; the runtime script sources that file
+    env_writes = [w for w in writes
+                  if w["params"]["path"] == "/home/user/.ankacloud-runtime.env"]
+    assert env_writes and env_writes[0]["content"] == (
+        b"ANKACLOUD_THREAD_ID=t-1\nANKA_API_KEY=sandbox-key\n")
+    assert any("chmod 600 /home/user/.ankacloud-runtime.env" in e["json"]["cmd"]
+               for e in execs)
+    script_writes = [w for w in writes
+                     if w["params"]["path"] == "/home/user/.ankacloud-runtime.sh"]
+    assert "/home/user/.ankacloud-runtime.env" in script_writes[-1]["content"].decode()
 
 
 async def test_instabox_create_kills_the_machine_when_setup_fails(monkeypatch):
@@ -274,6 +285,35 @@ async def test_instabox_connect_resumes_a_suspended_machine(monkeypatch):
     _install(monkeypatch, failed)
     with pytest.raises(RuntimeError, match="failed"):
         await provider.connect("m_bad", timeout=5)
+
+
+async def test_instabox_connect_starts_a_stopped_machine_and_restarts_the_runtime(monkeypatch):
+    fake = FakeInstabox()
+    machines = iter([_machine(state="stopped"), _machine(state="starting"),
+                     _machine(state="running")])
+    fake.on("GET", "/v1/machines/m_abc", lambda call: _response(next(machines)))
+    fake.on("POST", "/v1/machines/m_abc/start", _response({
+        "id": "op-start", "machineId": "m_abc", "state": "queued", "error": None,
+    }, status=202))
+    fake.on("GET", "/v1/operations/op-start", _response({"id": "op-start",
+                                                          "state": "succeeded", "error": None}))
+    fake.on("PUT", "/v1/machines/m_abc/files", _response({"path": "/home/user/file", "size": 1}))
+    fake.on("POST", "/v1/machines/m_abc/exec", _response({
+        "stdout": "", "stderr": "", "exitCode": 0, "timedOut": False,
+    }))
+    _install(monkeypatch, fake)
+
+    provider = InstaboxSandboxProvider({"api_key": "k"})
+    handle = await provider.connect("m_abc", timeout=60)
+
+    assert handle.sandbox_id == "m_abc"
+    assert fake.find("POST", "/v1/machines/m_abc/start")[0]["headers"]["Idempotency-Key"]
+    # stop -> start boots fresh: processes end, so the runtime must be started
+    # again (it reads its env from the file written at create time)
+    execs = fake.find("POST", "/v1/machines/m_abc/exec")
+    assert len(execs) == 1
+    assert "nohup bash /home/user/.ankacloud-runtime.sh" in execs[0]["json"]["cmd"]
+    assert "ANKA_API_KEY" not in execs[0]["json"]["envs"]
 
 
 async def test_instabox_pause_kill_set_timeout_and_ping(monkeypatch):
