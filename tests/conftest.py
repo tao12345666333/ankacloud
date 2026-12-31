@@ -100,6 +100,8 @@ class FakeProvider:
         self.default_template = None
         self.last_vcpu = None
         self.last_ram_mb = None
+        self.last_create_timeout = None
+        self.last_set_timeout = None
 
     async def create(self, *, envs, timeout, template=None, network=None, config_toml=None,
                      vcpu=None, ram_mb=None, bootstrap=None):
@@ -110,6 +112,7 @@ class FakeProvider:
         self.last_template = template
         self.last_vcpu = vcpu
         self.last_ram_mb = ram_mb
+        self.last_create_timeout = timeout
         self.sandbox = FakeSandbox(f"sbx-{self.create_count}")
         self.sandbox.template = template if template is not None else self.default_template
         self.sandbox.provider = self
@@ -125,7 +128,7 @@ class FakeProvider:
         return capability in self.capabilities
 
     async def set_timeout(self, sandbox_id: str, *, timeout) -> None:
-        pass
+        self.last_set_timeout = timeout
 
     async def kill_id(self, sandbox_id: str) -> bool:
         return True

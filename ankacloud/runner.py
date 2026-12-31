@@ -15,6 +15,7 @@ Facts this relies on (ankaloop 0.16):
 import asyncio
 import json
 import logging
+import os
 import shlex
 
 import httpx
@@ -26,6 +27,7 @@ from .github.credentials import GitHubAuthRequired
 from .mcp import resolve_mcp_servers
 from .providers import merge_model, resolve_provider
 from .sandbox.providers import SandboxProviderService, env_sandbox_provider
+from .sandbox.settings import SandboxSettings
 from .settings import thread_link
 
 logger = logging.getLogger(__name__)
@@ -138,12 +140,20 @@ class AgentRunner:
         self.providers = provider
         self.env_provider = env_sandbox_provider(config)
         self.store = store
+        self.sandbox_settings = SandboxSettings(store, os.environ.get) if store is not None else None
         self.events = events  # EventBus | None: sandbox.setup progress events
         self.credentials = credentials  # github.credentials.GitHubCredentials | None
         # github.channel.SecretsChannel | None. The app passes none: the
         # channel is resolved per thread from its sandbox provider (_channel_for),
         # so a key edited in the Web UI applies to the next sandbox.
         self.channel = channel
+
+    @property
+    def sandbox_timeout_seconds(self) -> int:
+        """Sandbox TTL: stored Web setting first, env fallback, config without a store."""
+        if self.sandbox_settings is not None:
+            return self.sandbox_settings.timeout_seconds
+        return self.config.sandbox_timeout_seconds
 
     # -- providers -------------------------------------------------------
 
@@ -595,7 +605,7 @@ class AgentRunner:
                                 "custom image", thread["id"], template, sandbox_provider.kind)
                 template = None
             sandbox = await sandbox_provider.create(
-                envs=envs, timeout=self.config.sandbox_timeout_seconds,
+                envs=envs, timeout=self.sandbox_timeout_seconds,
                 # A project with a template overrides the provider's; without
                 # one the provider's configured default applies.
                 template=template, network=network, config_toml=initial_config_toml,
@@ -992,7 +1002,7 @@ class AgentRunner:
         if not thread.get("sandbox_id"):
             return
         await self.provider_for(thread).set_timeout(
-            thread["sandbox_id"], timeout=self.config.sandbox_timeout_seconds
+            thread["sandbox_id"], timeout=self.sandbox_timeout_seconds
         )
 
     async def kill_id(self, thread: dict) -> None:

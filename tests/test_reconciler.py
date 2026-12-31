@@ -46,6 +46,19 @@ async def test_freshly_idle_sandbox_is_left_alone(config, store):
     assert store.get_thread("t-recent")["sandbox_state"] == "running"
 
 
+async def test_reconciler_honors_idle_pause_env_override(config, store, monkeypatch):
+    monkeypatch.setenv("IDLE_PAUSE_MINUTES", "30")
+    r = make_reconciler(config, store)
+    seed(store, "t-idle", sandbox_state="running", age_s=15 * 60)
+    seed(store, "t-old-idle", sandbox_state="running", age_s=31 * 60)
+
+    stats = await r.tick()
+
+    assert stats["paused"] == 1
+    assert store.get_thread("t-idle")["sandbox_state"] == "running"
+    assert store.get_thread("t-old-idle")["sandbox_state"] == "paused"
+
+
 async def test_old_paused_sandbox_is_killed_without_connect(config, store):
     r = make_reconciler(config, store)
     seed(store, "t-old", sandbox_state="paused", age_s=25 * 3600)

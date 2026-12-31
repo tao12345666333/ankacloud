@@ -986,3 +986,39 @@ async def test_sandbox_row_carries_the_new_sandbox_id(config, store):
     rows = [e["payload"] for e in store.get_events(thread["id"])
             if e["type"] == "sandbox.setup" and e["payload"]["step"] == "sandbox"]
     assert rows and f"sandbox_id={runner.providers.provider.sandbox.sandbox_id}" in rows[0]["log_tail"]
+
+
+async def test_create_and_extend_use_the_stored_sandbox_timeout(config, store):
+    """A timeout saved in the Web UI (SQLite) applies to create and extend."""
+    store.set_setting("sandbox_timeout_seconds", "120")
+    thread = make_thread(store, project_id=None)
+    runner = make_runner(config, store)
+
+    await runner._create(store.get_thread(thread["id"]))
+    assert runner.providers.provider.last_create_timeout == 120
+
+    await runner.extend_timeout(store.get_thread(thread["id"]))
+    assert runner.providers.provider.last_set_timeout == 120
+
+
+async def test_cleared_sandbox_timeout_falls_back_to_env(config, store, monkeypatch):
+    monkeypatch.setenv("SANDBOX_TIMEOUT_SECONDS", "450")
+    store.set_setting("sandbox_timeout_seconds", "120")
+    thread = make_thread(store, project_id=None)
+    runner = make_runner(config, store)
+
+    await runner._create(store.get_thread(thread["id"]))
+    assert runner.providers.provider.last_create_timeout == 120
+
+    store.delete_setting("sandbox_timeout_seconds")
+    await runner.extend_timeout(store.get_thread(thread["id"]))
+    assert runner.providers.provider.last_set_timeout == 450
+
+
+async def test_runner_without_store_uses_the_config_timeout(config):
+    config.sandbox_timeout_seconds = 321
+    runner = AgentRunner(config, FakeProviderService())
+
+    await runner.extend_timeout({"id": "t-1", "sandbox_id": "sbx-1"})
+
+    assert runner.providers.provider.last_set_timeout == 321
