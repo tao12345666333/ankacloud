@@ -49,6 +49,24 @@ class SteerUnavailable(RuntimeError):
     """The thread's sandbox cannot take a steer right now."""
 
 
+class SandboxHTTPError(RuntimeError):
+    """The sandbox's ankaloop API answered a request with an HTTP error.
+
+    Carries the status code and response body so recovery callers can tell a
+    fatal client/auth error (4xx) from a transient server error (5xx) and show
+    the sandbox's own message instead of a bare ``httpx.HTTPStatusError``.
+    """
+
+    def __init__(self, status_code: int, body: str = ""):
+        self.status_code = status_code
+        self.body = body
+        detail = body.strip()
+        message = f"sandbox returned HTTP {status_code}"
+        if detail:
+            message = f"{message}: {detail}"
+        super().__init__(message)
+
+
 def _error_detail(resp: httpx.Response):
     """The ``detail`` field of an ankaloop error response, or None."""
     try:
@@ -872,16 +890,18 @@ class AgentRunner:
                 sandbox = await self._connect_or_lose(thread)
             if sandbox is None:
                 return None
+            await self._ensure_agent_url(sandbox, thread, reused=True)
         headers = {"Authorization": f"Bearer {api_key}", **sandbox.traffic_headers}
         url = f"{sandbox.agent_url}/api/v1/sessions/{thread['id']}/turns/{turn_id}"
-        try:
-            async with httpx.AsyncClient(timeout=30) as client:
-                resp = await client.get(url, headers=headers)
-        except Exception:
-            return None
+        # Transport errors propagate to the caller: they are transient and the
+        # recovery loop retries them until its deadline, then reports the real
+        # error text instead of only the generic window message.
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.get(url, headers=headers)
         if resp.status_code == 404:
             return None
-        resp.raise_for_status()
+        if resp.status_code >= 400:
+            raise SandboxHTTPError(resp.status_code, resp.text)
         return resp.json()
 
     async def timeline(self, thread: dict, *, limit: int = 1000) -> list[dict]:

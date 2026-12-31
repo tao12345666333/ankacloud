@@ -180,7 +180,7 @@ class FakeRunner:
         self.scripts: list[list[dict]] = []
         self.prompt_calls: list[tuple[dict, str]] = []
         self.backups: list[str] = []
-        self.recover_results: list[dict | None] = []
+        self.recover_results: list[dict | None | BaseException] = []
         self.recover_calls: list[str] = []
         self.timeline_events: list[dict] = []
         self.steer_calls: list[tuple[str, str]] = []
@@ -202,8 +202,13 @@ class FakeRunner:
 
     async def recover_turn(self, thread, turn_id, *, allow_create=True):
         self.recover_calls.append(turn_id)
+        if allow_create:
+            await self.ensure_ready(thread)
         if self.recover_results:
-            return self.recover_results.pop(0)
+            result = self.recover_results.pop(0)
+            if isinstance(result, BaseException):
+                raise result
+            return result
         return None
 
     async def timeline(self, thread, *, limit=1000):

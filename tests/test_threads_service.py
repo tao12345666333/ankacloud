@@ -361,6 +361,227 @@ async def test_stream_drop_recovery_timeout(service, store, monkeypatch):
     assert "did not finish" in errors[-1]["payload"]["error"]
 
 
+async def test_recovery_auth_error_surfaces_immediately(service, store, monkeypatch):
+    """A 401 from ensure_ready must fail the turn now, not hide for an hour."""
+    import ankacloud.threads as threads_mod
+    from ankaloop.client.exceptions import ServerError
+
+    monkeypatch.setattr(threads_mod, "RECOVER_POLL_SECONDS", 0.01)
+    svc = service
+    svc.runner.prompt = _stream_drop_prompt("turn-401")
+
+    async def unauthorized(thread):
+        raise ServerError("Invalid or missing API key", status_code=401)
+
+    svc.runner.ensure_ready = unauthorized
+    thread = svc.create_thread(title="t")
+    await svc.send(thread["id"], "hi")
+    task = svc._turn_tasks[thread["id"]]
+    await asyncio.wait_for(task, timeout=2)
+
+    assert task.exception() is None
+    t = store.get_thread(thread["id"])
+    assert t["agent_state"] == "error" and t["current_turn_id"] is None
+    errors = [e for e in store.get_events(thread["id"]) if e["type"] == "turn.error"]
+    assert len(errors) == 1
+    assert "Invalid or missing API key" in errors[-1]["payload"]["error"]
+    assert svc.runner.recover_calls == ["turn-401"]
+
+
+async def test_recovery_session_load_500_surfaces_immediately(service, store, monkeypatch):
+    """A 500 session-load failure is not transient; fail fast with its message."""
+    import ankacloud.threads as threads_mod
+    from ankaloop.client.exceptions import ServerError
+
+    monkeypatch.setattr(threads_mod, "RECOVER_POLL_SECONDS", 0.01)
+    svc = service
+    svc.runner.prompt = _stream_drop_prompt("turn-session-load")
+    message = "Could not load session t-x: Unterminated string starting at: line 1 column 1"
+
+    async def broken_session(thread):
+        raise ServerError(message, status_code=500)
+
+    svc.runner.ensure_ready = broken_session
+    thread = svc.create_thread(title="t")
+    await svc.send(thread["id"], "hi")
+    task = svc._turn_tasks[thread["id"]]
+    await asyncio.wait_for(task, timeout=2)
+
+    assert task.exception() is None
+    t = store.get_thread(thread["id"])
+    assert t["agent_state"] == "error" and t["current_turn_id"] is None
+    errors = [e for e in store.get_events(thread["id"]) if e["type"] == "turn.error"]
+    assert len(errors) == 1
+    assert errors[-1]["payload"]["error"] == message
+    assert svc.runner.recover_calls == ["turn-session-load"]
+
+
+async def test_recovery_http_401_reports_status_and_body(service, store, monkeypatch):
+    import ankacloud.threads as threads_mod
+    from ankacloud.runner import SandboxHTTPError
+
+    monkeypatch.setattr(threads_mod, "RECOVER_POLL_SECONDS", 0.01)
+    svc = service
+    svc.runner.prompt = _stream_drop_prompt("turn-get-401")
+    svc.runner.recover_results = [
+        SandboxHTTPError(401, '{"detail": "Invalid or missing API key"}')
+    ]
+    thread = svc.create_thread(title="t")
+    await svc.send(thread["id"], "hi")
+    await asyncio.wait_for(svc._turn_tasks[thread["id"]], timeout=2)
+
+    t = store.get_thread(thread["id"])
+    assert t["agent_state"] == "error" and t["current_turn_id"] is None
+    errors = [e for e in store.get_events(thread["id"]) if e["type"] == "turn.error"]
+    assert "401" in errors[-1]["payload"]["error"]
+    assert "Invalid or missing API key" in errors[-1]["payload"]["error"]
+    assert svc.runner.recover_calls == ["turn-get-401"]
+
+
+async def test_recovery_http_500_is_retried_then_recovers(service, store, monkeypatch):
+    import ankacloud.threads as threads_mod
+    from ankacloud.runner import SandboxHTTPError
+
+    monkeypatch.setattr(threads_mod, "RECOVER_POLL_SECONDS", 0.01)
+    svc = service
+    svc.runner.prompt = _stream_drop_prompt("turn-get-500")
+    svc.runner.recover_results = [
+        SandboxHTTPError(500, '{"detail": "internal server error"}'),
+        {"status": "completed", "response": "recovered after 500"},
+    ]
+    thread = svc.create_thread(title="t")
+    await svc.send(thread["id"], "hi")
+    await asyncio.wait_for(svc._turn_tasks[thread["id"]], timeout=2)
+
+    t = store.get_thread(thread["id"])
+    assert t["agent_state"] == "idle" and t["current_turn_id"] is None
+    types = [e["type"] for e in store.get_events(thread["id"])]
+    assert "turn.complete" in types and "turn.error" not in types
+    assert svc.runner.recover_calls == ["turn-get-500", "turn-get-500"]
+    msg = store.get_message(thread["id"], "turn-get-500", "assistant.message")
+    assert msg["content"] == "recovered after 500"
+
+
+async def test_recovery_transient_errors_retry_until_deadline_with_last_error(
+    service, store, monkeypatch
+):
+    import ankacloud.threads as threads_mod
+
+    monkeypatch.setattr(threads_mod, "RECOVER_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(threads_mod, "RECOVER_TIMEOUT_SECONDS", 0.05)
+    svc = service
+    svc.runner.prompt = _stream_drop_prompt("turn-transient")
+    svc.runner.recover_results = [
+        ConnectionError("first blip"),
+        ConnectionError("last connection refused"),
+    ] + [None] * 100
+    thread = svc.create_thread(title="t")
+    await svc.send(thread["id"], "hi")
+    await asyncio.wait_for(svc._turn_tasks[thread["id"]], timeout=5)
+
+    t = store.get_thread(thread["id"])
+    assert t["agent_state"] == "error" and t["current_turn_id"] is None
+    assert len(svc.runner.recover_calls) > 2
+    errors = [e for e in store.get_events(thread["id"]) if e["type"] == "turn.error"]
+    error = errors[-1]["payload"]["error"]
+    assert "did not finish" in error and "recovery window" in error
+    assert "last connection refused" in error
+    assert "first blip" not in error
+
+
+async def test_recover_turn_http_error_includes_status_and_body(config, store, monkeypatch):
+    import httpx
+
+    import ankacloud.runner as runner_mod
+    from ankacloud.runner import AgentRunner, SandboxHTTPError
+    from conftest import FakeProviderService
+
+    for status in (401, 500):
+        store.create_thread(thread_id=f"t-get-{status}", title="t", origin="web")
+        store.update_thread(f"t-get-{status}", sandbox_id="sbx-1", sandbox_state="running",
+                            sandbox_api_key="key-1")
+        thread = store.get_thread(f"t-get-{status}")
+        runner = AgentRunner(config, FakeProviderService(), store=store)
+
+        class Client:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            async def get(self, url, headers=None):
+                return httpx.Response(status, text='{"detail": "sandbox said no"}')
+
+        monkeypatch.setattr(runner_mod.httpx, "AsyncClient", Client)
+        with pytest.raises(SandboxHTTPError) as exc_info:
+            await runner.recover_turn(thread, "turn-x", allow_create=False)
+        err = exc_info.value
+        assert err.status_code == status
+        assert str(status) in str(err)
+        assert "sandbox said no" in str(err)
+
+
+async def test_recover_turn_allow_create_false_resolves_agent_url(
+    config, store, monkeypatch
+):
+    """Sweep recovery may get a handle without agent_url (InstaBox/Luxor).
+
+    The URL lives on the thread row; without restoring it the poll URL becomes
+    ``None/api/v1/...`` and every sweep tick fails with UnsupportedProtocol.
+    """
+    import httpx
+
+    import ankacloud.runner as runner_mod
+    from ankacloud.runner import AgentRunner
+    from conftest import FakeProvider, FakeProviderService
+
+    seen_urls: list[str] = []
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def get(self, url, headers=None):
+            seen_urls.append(url)
+            return httpx.Response(200, json={"status": "running"})
+
+    monkeypatch.setattr(runner_mod.httpx, "AsyncClient", Client)
+
+    provider = FakeProvider()
+    provider.sandbox.agent_url = None
+    runner = AgentRunner(config, FakeProviderService(provider), store=store)
+
+    store.create_thread(thread_id="t-saved-url", title="t", origin="web")
+    store.update_thread("t-saved-url", sandbox_id="sbx-1", sandbox_state="running",
+                        sandbox_api_key="key-1", agent_url="https://saved.example")
+    thread = store.get_thread("t-saved-url")
+    assert await runner.recover_turn(thread, "turn-1", allow_create=False) == {"status": "running"}
+    assert seen_urls[-1] == "https://saved.example/api/v1/sessions/t-saved-url/turns/turn-1"
+    assert provider.sandbox.agent_url == "https://saved.example"
+
+    # Without a recorded URL, expose the agent port and persist it on the row.
+    provider.sandbox.agent_url = None
+    store.create_thread(thread_id="t-no-url", title="t", origin="web")
+    store.update_thread("t-no-url", sandbox_id="sbx-1", sandbox_state="running",
+                        sandbox_api_key="key-1")
+    thread = store.get_thread("t-no-url")
+    assert await runner.recover_turn(thread, "turn-2", allow_create=False) == {"status": "running"}
+    exposed = "https://8080-fake.example"
+    assert seen_urls[-1] == f"{exposed}/api/v1/sessions/t-no-url/turns/turn-2"
+    assert provider.sandbox.agent_url == exposed
+    assert store.get_thread("t-no-url")["agent_url"] == exposed
+
+
 async def test_stream_drop_before_turn_start_marks_error(service, store):
     svc = service
     svc.runner.prompt = _stream_drop_prompt(None)
@@ -531,6 +752,71 @@ async def test_sweep_errors_after_recovery_window(service, store, monkeypatch):
     assert store.get_thread(tid)["agent_state"] == "error"
     errors = [e for e in store.get_events(tid) if e["type"] == "turn.error"]
     assert "did not finish" in errors[-1]["payload"]["error"]
+
+
+async def test_sweep_continues_after_one_thread_raises(service, store):
+    from ankacloud.runner import SandboxHTTPError
+    from ankacloud.store import now
+
+    svc = service
+    good = _orphan(store, "turn-good", tid="t-good")
+    bad = _orphan(store, "turn-bad", tid="t-bad")
+    # list_threads is last_active_at DESC; make the failing thread come first.
+    store.update_thread(bad, last_active_at=now())
+
+    async def recover(thread, turn_id, *, allow_create=True):
+        svc.runner.recover_calls.append(turn_id)
+        if thread["id"] == bad:
+            raise SandboxHTTPError(401, "bad credentials")
+        return {"status": "completed", "response": "recovered after bad"}
+
+    svc.runner.recover_turn = recover
+
+    recovered = await svc.sweep_interrupted_turns()
+
+    assert recovered == 2
+    assert svc.runner.recover_calls[0] == "turn-bad"
+    bad_thread = store.get_thread(bad)
+    assert bad_thread["agent_state"] == "error" and bad_thread["current_turn_id"] is None
+    bad_errors = [e for e in store.get_events(bad) if e["type"] == "turn.error"]
+    assert "bad credentials" in bad_errors[-1]["payload"]["error"]
+    good_thread = store.get_thread(good)
+    assert good_thread["agent_state"] == "idle" and good_thread["current_turn_id"] is None
+    msg = store.get_message(good, "turn-good", "assistant.message")
+    assert msg["content"] == "recovered after bad"
+
+
+async def test_sweep_transient_error_past_deadline_reports_real_error(
+    service, store, monkeypatch
+):
+    import ankacloud.threads as threads_mod
+
+    monkeypatch.setattr(threads_mod, "RECOVER_TIMEOUT_SECONDS", 0.05)
+    svc = service
+    tid = _orphan(store, "turn-700")  # last_active_at is 10s in the past
+    svc.runner.recover_results = [ConnectionError("connection refused")]
+
+    recovered = await svc.sweep_interrupted_turns()
+
+    assert recovered == 1
+    t = store.get_thread(tid)
+    assert t["agent_state"] == "error" and t["current_turn_id"] is None
+    errors = [e for e in store.get_events(tid) if e["type"] == "turn.error"]
+    assert "connection refused" in errors[-1]["payload"]["error"]
+
+
+async def test_sweep_transient_error_before_deadline_keeps_running(service, store):
+    svc = service
+    tid = _orphan(store, "turn-701")
+    svc.runner.recover_results = [ConnectionError("temporary blip")]
+
+    recovered = await svc.sweep_interrupted_turns()
+
+    assert recovered == 0
+    t = store.get_thread(tid)
+    assert t["agent_state"] == "running" and t["current_turn_id"] == "turn-701"
+    types = [e["type"] for e in store.get_events(tid)]
+    assert "turn.error" not in types
 
 
 # -- cancelled task surfaces the sandbox's real outcome --------------------
