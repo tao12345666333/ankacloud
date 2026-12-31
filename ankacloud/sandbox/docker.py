@@ -52,6 +52,10 @@ RUNTIME_PID = "/tmp/ankacloud-agent.pid"
 #: Marks the containers this provider owns, so the orphan sweep only ever
 #: touches sandboxes it created.
 LABEL = "ankacloud.sandbox"
+#: Scopes the orphan sweep to the control-plane instance that created a
+#: container: another instance sharing the same Docker daemon must never sweep
+#: it (legacy containers without this label are left alone).
+INSTANCE_LABEL = f"{LABEL}.instance"
 CONTAINER_PREFIX = "ankacloud-"
 #: How long ``docker create``/``start`` may take: a first create may pull the
 #: image, which is minutes on a slow connection.
@@ -346,8 +350,9 @@ class DockerSandboxProvider:
     kind = SPEC.kind
     capabilities = SPEC.capabilities
 
-    def __init__(self, settings: dict) -> None:
+    def __init__(self, settings: dict, *, instance_id: str = "") -> None:
         self.settings = settings
+        self._instance_id = (instance_id or "").strip()
 
     def supports(self, capability: str) -> bool:
         return capability in self.capabilities
@@ -389,6 +394,8 @@ class DockerSandboxProvider:
         thread_id = envs.get("ANKACLOUD_THREAD_ID")
         if thread_id:
             args += ["--label", f"{LABEL}.thread={thread_id}"]
+        if self._instance_id:
+            args += ["--label", f"{INSTANCE_LABEL}={self._instance_id}"]
         if vcpu:
             args += ["--cpus", str(int(vcpu))]
         if ram_mb:
@@ -469,8 +476,12 @@ class DockerSandboxProvider:
         return f"Docker {version.stdout.strip()} — {count} sandbox container(s)"
 
     async def list_unreferenced(self, referenced: set[str], *, min_age: float) -> list[str]:
+        if not self._instance_id:
+            return []
         result = await _docker(
-            "ps", "-a", "--filter", f"label={LABEL}=1",
+            "ps", "-a",
+            "--filter", f"label={LABEL}=1",
+            "--filter", f"label={INSTANCE_LABEL}={self._instance_id}",
             "--format", "{{.Names}}\t{{.CreatedAt}}", timeout=30,
         )
         if not result.ok:

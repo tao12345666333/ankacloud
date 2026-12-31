@@ -190,13 +190,19 @@ class SandboxProvider(Protocol):
 
     async def list_unreferenced(self, referenced: set[str], *,
                                 min_age: float) -> list[str] | None:
-        """Live sandbox IDs outside ``referenced`` and at least ``min_age``
-        seconds old — what the reconciler's orphan sweep terminates.
+        """Live sandbox IDs this control-plane instance owns, outside
+        ``referenced`` and at least ``min_age`` seconds old — what the
+        reconciler's orphan sweep terminates.
 
-        ``min_age`` protects a create that has not yet recorded its sandbox on
-        the thread. ``None`` (the default) = the provider cannot enumerate its
-        sandboxes, so the sweep skips it; a provider whose sandboxes outlive a
-        lost control-plane row should implement it (Luxor does).
+        Implementations must return only sandboxes tagged with this control
+        plane's instance id (see ``instance.py``); legacy untagged sandboxes
+        and other instances' sandboxes are never candidates, and a provider
+        that cannot carry an instance tag must skip the sweep instead of
+        listing account-wide. ``min_age`` protects a create that has not yet
+        recorded its sandbox on the thread. ``None`` (the default) = the
+        provider cannot enumerate its sandboxes, so the sweep skips it; a
+        provider whose sandboxes outlive a lost control-plane row should
+        implement it (Luxor does).
         """
         return None
 

@@ -136,6 +136,10 @@ class Config:
         # Control plane
         self.db_path: str = _env("ANKACLOUD_DB", "./ankacloud.db") or "./ankacloud.db"
         self.web_token: str = _env("ANKACLOUD_WEB_TOKEN") or ""
+        # Stable id this control plane tags its sandboxes with, so its orphan
+        # sweep only touches sandboxes it created. Empty = generate once and
+        # persist in SQLite (see instance.py).
+        self.instance_id: str = _env("ANKACLOUD_INSTANCE_ID", "") or ""
         # Set by build_app() once the SQLite store exists: the Web UI's values
         # for a few settings win over the environment (see settings.py). None
         # in tests and in tools that build a Config without a store.

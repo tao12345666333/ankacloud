@@ -84,7 +84,7 @@ async def test_host_run_publishes_the_agent_port_and_uses_the_host_gateway(
     fake = await fake_docker.install([
         (lambda args: args[0] == "port", ok("127.0.0.1:32768\n")),
     ])
-    provider = DockerSandboxProvider({})
+    provider = DockerSandboxProvider({}, instance_id="inst-a")
     handle = await provider.create(envs={"ANKA_API_KEY": "k", "ANKACLOUD_THREAD_ID": "t-1"},
                                    timeout=600, vcpu=2, ram_mb=2048)
 
@@ -96,6 +96,7 @@ async def test_host_run_publishes_the_agent_port_and_uses_the_host_gateway(
     assert "ANKA_API_KEY=k" in create and "HOME=/home/user" in create
     assert create[-3:] == (kind_spec("docker").default_template, "sleep", "infinity")
     assert "ankacloud.sandbox.thread=t-1" in create
+    assert "ankacloud.sandbox.instance=inst-a" in create
     # The control plane is on the host, so the sandbox names it through the
     # daemon's gateway — the same URL the memory config uses.
     assert handle.agent_url == "http://127.0.0.1:32768"
@@ -216,9 +217,22 @@ async def test_the_orphan_sweep_only_lists_old_unreferenced_sandboxes(fake_docke
     listed = ("ankacloud-old\t2026-01-01 00:00:00 +0000 UTC\n"
               "ankacloud-new\t2099-01-01 00:00:00 +0000 UTC\n"
               "ankacloud-live\t2026-01-01 00:00:00 +0000 UTC\n")
-    await fake_docker.install([(lambda args: args[0] == "ps", ok(listed))])
-    orphans = await DockerSandboxProvider({}).list_unreferenced({"ankacloud-live"}, min_age=60)
+    fake = await fake_docker.install([(lambda args: args[0] == "ps", ok(listed))])
+    provider = DockerSandboxProvider({}, instance_id="inst-a")
+    orphans = await provider.list_unreferenced({"ankacloud-live"}, min_age=60)
     assert orphans == ["ankacloud-old"]
+    # Both the sandbox marker and this instance's label gate the listing, so
+    # legacy containers and another control plane's containers never match.
+    ps = fake.find("ps")[0]
+    assert "label=ankacloud.sandbox=1" in ps
+    assert "label=ankacloud.sandbox.instance=inst-a" in ps
+
+
+async def test_the_orphan_sweep_skips_without_an_instance_id(fake_docker):
+    fake = await fake_docker.install([])
+    provider = DockerSandboxProvider({})
+    assert await provider.list_unreferenced({"ankacloud-live"}, min_age=60) == []
+    assert fake.find("ps") == []
 
 
 async def test_ping_reports_the_daemon_and_its_containers(fake_docker):

@@ -20,6 +20,7 @@ import uuid
 from collections.abc import Callable
 
 from ..config import Config
+from ..instance import resolve_instance_id
 from ..store import (
     DuplicateSandboxProviderName,
     SandboxProviderInUse,
@@ -231,22 +232,22 @@ def _kind_from_body(body: dict) -> str:
     return raw
 
 
-def env_sandbox_provider(config: Config) -> SandboxProvider:
+def env_sandbox_provider(config: Config, *, instance_id: str = "") -> SandboxProvider:
     """The environment-derived E2B provider (E2B_API_KEY etc.)."""
     return E2BSandboxProvider({
         "api_key": config.e2b_api_key,
         "domain": config.e2b_domain or "",
         "template": config.e2b_template,
         "use_custom_template": "1" if config.e2b_use_custom_template else "0",
-    })
+    }, instance_id=instance_id)
 
 
-def build_provider(row: dict) -> SandboxProvider:
+def build_provider(row: dict, *, instance_id: str = "") -> SandboxProvider:
     """A live provider object for a stored row (raises UnknownKind)."""
     cls = _KIND_CLASSES.get(base_kind(row["kind"]))
     if cls is None:
         raise UnknownKind(f"unknown sandbox provider kind {row['kind']!r}")
-    return cls(row.get("settings") or {})
+    return cls(row.get("settings") or {}, instance_id=instance_id)
 
 
 def resolve_provider_row(store: Store, project: dict | None) -> dict | None:
@@ -265,8 +266,21 @@ class SandboxProviderService:
         self.config = config
         self._env = env
         self._env_provider: SandboxProvider | None = None
+        self._resolved_instance_id: str | None = None
         # Machine-size fallback (sandbox/settings.py: Web UI, then env).
         self.settings = SandboxSettings(store, env)
+
+    @property
+    def instance_id(self) -> str:
+        """This control plane's stable instance id (generated once in SQLite)."""
+        if self._resolved_instance_id is None:
+            override = ""
+            if self._env is not None:
+                override = (self._env("ANKACLOUD_INSTANCE_ID") or "").strip()
+            if not override:
+                override = (getattr(self.config, "instance_id", "") or "").strip()
+            self._resolved_instance_id = resolve_instance_id(self.store, override)
+        return self._resolved_instance_id
 
     # -- rows ---------------------------------------------------------------
 
@@ -376,12 +390,12 @@ class SandboxProviderService:
         if provider_id:
             row = self.store.get_sandbox_provider(provider_id)
             if row is not None:
-                return build_provider(row)
+                return build_provider(row, instance_id=self.instance_id)
             logger.warning("sandbox provider %s of thread %s is gone; using the default",
                            provider_id, thread.get("id"))
         row = resolve_provider_row(self.store, project)
         if row is not None:
-            return build_provider(row)
+            return build_provider(row, instance_id=self.instance_id)
         return self.env_provider()
 
     async def templates(self, body: dict, provider_id: str | None = None) -> list[dict]:
@@ -428,7 +442,7 @@ class SandboxProviderService:
                 settings["api_key"] = self._env_key(base_kind(kind))
             if not settings.get("api_key"):
                 raise SandboxProviderError(400, "an API key is required")
-        return _KIND_CLASSES[base_kind(kind)](settings)
+        return _KIND_CLASSES[base_kind(kind)](settings, instance_id=self.instance_id)
 
     def size_default(self, provider: dict | None) -> tuple[int, int]:
         """(vcpu, ram_mb) when a project sets neither: the provider's, else the
@@ -448,7 +462,8 @@ class SandboxProviderService:
 
     def env_provider(self) -> SandboxProvider:
         if self._env_provider is None:
-            self._env_provider = env_sandbox_provider(self.config)
+            self._env_provider = env_sandbox_provider(self.config,
+                                                      instance_id=self.instance_id)
         return self._env_provider
 
     def enumerable_providers(self) -> list[SandboxProvider]:
@@ -480,7 +495,10 @@ class SandboxProviderService:
                 continue
             seen.add(identity)
             try:
-                providers.append(build_provider({**row, "settings": {**settings, "api_key": key}}))
+                providers.append(build_provider(
+                    {**row, "settings": {**settings, "api_key": key}},
+                    instance_id=self.instance_id,
+                ))
             except UnknownKind:
                 continue
         return providers

@@ -7,6 +7,7 @@ import time
 import httpx
 import pytest
 
+from ankacloud.instance import name_tag
 from ankacloud.sandbox import tensorlake
 from ankacloud.sandbox.base import CommandResult
 from ankacloud.sandbox.catalog import kind_spec
@@ -154,7 +155,7 @@ async def test_tensorlake_create_posts_resources_and_starts_the_runtime(monkeypa
     provider = TensorlakeSandboxProvider({
         "api_key": "tl_apiKey_x", "image": "tensorlake/ubuntu-systemd",
         "vcpu": "2", "ram_mb": "4096",
-    })
+    }, instance_id="inst-a")
     envs = {"ANKA_API_KEY": "sandbox-key", "ANKACLOUD_THREAD_ID": "t-1"}
     handle = await provider.create(envs=envs, timeout=600, config_toml="[chat]\n")
 
@@ -162,7 +163,8 @@ async def test_tensorlake_create_posts_resources_and_starts_the_runtime(monkeypa
     body = create["json"]
     assert create["api_key"] == "tl_apiKey_x"
     assert create["base_url"] == "https://api.tensorlake.ai"
-    assert body["name"].startswith("ankacloud-")
+    assert body["name"].startswith(f"ankacloud-{name_tag('inst-a')}-")
+    assert len(body["name"]) <= 63
     assert body["resources"] == {"cpus": 2, "memory_mb": 4096}
     assert body["timeout_secs"] == 600
     assert body["exposed_ports"] == [8080]
@@ -483,24 +485,31 @@ async def test_tensorlake_list_unreferenced_paginates_and_skips_young_sandboxes(
     now_ms = int(time.time() * 1000)
     old = now_ms - 1_000_000
     young = now_ms - 60_000
+    owned = f"ankacloud-{name_tag('inst-a')}-"
+    other = f"ankacloud-{name_tag('inst-b')}-"
 
     def list_sandboxes(call):
         if call["params"].get("cursor"):
             return _response({"sandboxes": [
-                _sandbox("sb_old2", status="suspended", created_at=old),
+                _sandbox("sb_old2", status="suspended", created_at=old,
+                         name=f"{owned}old2"),
             ], "next_cursor": None})
         return _response({"sandboxes": [
-            _sandbox("sb_ref", created_at=old),
-            _sandbox("sb_old", created_at=old),
-            _sandbox("sb_young", created_at=young),
-            _sandbox("sb_dead", status="terminated", created_at=old),
-            _sandbox("sb_noage", created_at=None),
+            _sandbox("sb_ref", created_at=old, name=f"{owned}ref"),
+            _sandbox("sb_old", created_at=old, name=f"{owned}old"),
+            _sandbox("sb_young", created_at=young, name=f"{owned}young"),
+            _sandbox("sb_dead", status="terminated", created_at=old,
+                     name=f"{owned}dead"),
+            _sandbox("sb_noage", created_at=None, name=f"{owned}noage"),
             _sandbox("sb_user", created_at=old, name="anka-super"),
+            # another control plane's sandbox and a legacy untagged one
+            _sandbox("sb_other", created_at=old, name=f"{other}old"),
+            _sandbox("sb_legacy", created_at=old, name="ankacloud-deadbeef"),
         ], "next_cursor": "page-2"})
 
     fake = FakeTensorlake().on("GET", "/sandboxes", list_sandboxes)
     _install(monkeypatch, fake)
-    provider = TensorlakeSandboxProvider({"api_key": "tl_apiKey_x"})
+    provider = TensorlakeSandboxProvider({"api_key": "tl_apiKey_x"}, instance_id="inst-a")
 
     orphans = await provider.list_unreferenced({"sb_ref"}, min_age=900)
     assert orphans == ["sb_old", "sb_old2"]
@@ -510,12 +519,23 @@ async def test_tensorlake_list_unreferenced_paginates_and_skips_young_sandboxes(
 async def test_tensorlake_list_unreferenced_stops_on_a_repeating_cursor(monkeypatch):
     now_ms = int(time.time() * 1000)
     old = now_ms - 1_000_000
+    owned = f"ankacloud-{name_tag('inst-a')}-old"
 
     fake = FakeTensorlake().on("GET", "/sandboxes", lambda call: _response({
-        "sandboxes": [_sandbox("sb_old", created_at=old)], "next_cursor": "same-page",
+        "sandboxes": [_sandbox("sb_old", created_at=old, name=owned)],
+        "next_cursor": "same-page",
     }))
     _install(monkeypatch, fake)
-    provider = TensorlakeSandboxProvider({"api_key": "tl_apiKey_x"})
+    provider = TensorlakeSandboxProvider({"api_key": "tl_apiKey_x"}, instance_id="inst-a")
 
     assert await provider.list_unreferenced(set(), min_age=900) == ["sb_old"]
     assert len(fake.find("GET", "/sandboxes")) == 2
+
+
+async def test_tensorlake_orphan_sweep_skips_without_an_instance_id(monkeypatch):
+    fake = FakeTensorlake()
+    _install(monkeypatch, fake)
+    provider = TensorlakeSandboxProvider({"api_key": "tl_apiKey_x"})
+
+    assert await provider.list_unreferenced(set(), min_age=900) == []
+    assert fake.calls == []

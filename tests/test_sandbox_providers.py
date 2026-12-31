@@ -1,5 +1,6 @@
 """Sandbox provider abstraction: catalog, service, capability fallbacks."""
 
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -83,6 +84,41 @@ def test_settings_are_masked_and_default_round_trips(store, config):
     assert updated["is_default"] is True
     # the "default" setting is a row field, not stored in settings
     assert "default" not in updated["settings"] or updated["settings"].get("default") != "1"
+
+
+def test_instance_id_is_generated_once_and_persists_across_restarts(store, config):
+    from ankacloud.instance import INSTANCE_ID_SETTING
+    from ankacloud.store import Store
+
+    svc = SandboxProviderService(store, config)
+    first = svc.instance_id
+    assert first
+    assert store.get_setting(INSTANCE_ID_SETTING) == first
+    # Another service on the same database reads the stored identity.
+    assert SandboxProviderService(store, config).instance_id == first
+    # Reopening SQLite (a control-plane restart) keeps it too.
+    reopened = Store(config.db_path)
+    try:
+        assert SandboxProviderService(reopened, config).instance_id == first
+    finally:
+        reopened.close()
+
+
+def test_instance_id_env_override_wins_over_the_generated_id(store, config):
+    from ankacloud.instance import INSTANCE_ID_SETTING
+
+    env = {"ANKACLOUD_INSTANCE_ID": "pinned-instance"}
+    svc = SandboxProviderService(store, config, lambda k: env.get(k))
+    assert svc.instance_id == "pinned-instance"
+    assert store.get_setting(INSTANCE_ID_SETTING) is None
+
+
+def test_enumerable_providers_carry_the_instance_id(store, config):
+    svc = SandboxProviderService(store, config)
+    svc.create({"name": "ib", "kind": "instabox", "is_default": True,
+                "settings": {"api_key": "ibk_x"}})
+    provider = svc.enumerable_providers()[0]
+    assert provider._instance_id == svc.instance_id
 
 
 def test_kind_cannot_change(store, config):
@@ -473,9 +509,20 @@ class _FakeLuxorSession:
         self.updated = fields
 
 
+class _FakeLuxorRpc:
+    def __init__(self, sessions):
+        self.sessions = sessions
+        self.requests = []
+
+    async def list_workspace_sandboxes(self, req):
+        self.requests.append(req)
+        return SimpleNamespace(sessions=self.sessions, next_page_token="")
+
+
 class _FakeLuxorClient:
-    def __init__(self, session):
+    def __init__(self, session=None, *, sessions=None):
         self.session = session
+        self._rpc = _FakeLuxorRpc(sessions or [])
 
     async def get(self, sandbox_id):
         return self.session
@@ -484,10 +531,11 @@ class _FakeLuxorClient:
         pass
 
 
-def _luxor_provider(monkeypatch, client, settings=None):
+def _luxor_provider(monkeypatch, client, settings=None, *, instance_id=""):
     from ankacloud.sandbox import luxor
 
-    provider = luxor.LuxorSandboxProvider({"api_key": "lx_x", **(settings or {})})
+    provider = luxor.LuxorSandboxProvider(
+        {"api_key": "lx_x", **(settings or {})}, instance_id=instance_id)
     monkeypatch.setattr(provider, "_client", lambda: client)
     return provider
 
@@ -529,6 +577,71 @@ async def test_luxor_extends_a_session_and_unsticks_a_legacy_one(monkeypatch):
     await provider.set_timeout("sbx-2", timeout=600)
     assert legacy.updated["sticky"] is False
     assert legacy.updated["max_duration"] >= 600
+
+
+async def test_luxor_create_tags_the_session_with_the_instance_id(monkeypatch):
+    from ankacloud.instance import INSTANCE_TAG
+    from ankacloud.sandbox import luxor
+
+    captured = {}
+
+    class Client:
+        async def create(self, **kwargs):
+            captured.update(kwargs)
+            raise RuntimeError("stop here")
+
+        async def close(self):
+            pass
+
+    provider = luxor.LuxorSandboxProvider({"api_key": "lx_x"}, instance_id="inst-a")
+    monkeypatch.setattr(provider, "_client", lambda: Client())
+
+    with pytest.raises(RuntimeError):
+        await provider.create(envs={}, timeout=600)
+
+    assert captured["metadata"] == {"ankacloud": "1", INSTANCE_TAG: "inst-a"}
+
+
+async def test_luxor_orphan_sweep_only_returns_this_instances_tagged_sessions(monkeypatch):
+    from google.protobuf.timestamp_pb2 import Timestamp
+    from tenki_sandbox._pb import pb
+
+    from ankacloud.instance import INSTANCE_TAG
+    from ankacloud.sandbox import luxor
+
+    old = int(time.time()) - 1000
+    young = int(time.time()) - 5
+
+    def session(sandbox_id, *, metadata=None, state=pb.SESSION_STATE_RUNNING, created=old):
+        return pb.SandboxSession(id=sandbox_id, state=state,
+                                 created_at=Timestamp(seconds=created),
+                                 metadata=metadata or {})
+
+    sessions = [
+        session("s-ref", metadata={INSTANCE_TAG: "inst-a"}),
+        session("s-old", metadata={INSTANCE_TAG: "inst-a"}),
+        session("s-young", metadata={INSTANCE_TAG: "inst-a"}, created=young),
+        session("s-other", metadata={INSTANCE_TAG: "inst-b"}),
+        session("s-legacy", metadata={"ankacloud": "1"}),
+        session("s-untagged"),
+        session("s-dead", metadata={INSTANCE_TAG: "inst-a"},
+                state=pb.SESSION_STATE_TERMINATED),
+    ]
+    client = _FakeLuxorClient(sessions=sessions)
+    provider = _luxor_provider(monkeypatch, client, instance_id="inst-a")
+
+    orphans = await provider.list_unreferenced({"s-ref"}, min_age=60)
+    assert orphans == ["s-old"]
+    assert client._rpc.requests
+
+
+async def test_luxor_orphan_sweep_skips_without_an_instance_id(monkeypatch):
+    from ankacloud.sandbox import luxor
+
+    client = _FakeLuxorClient(sessions=[])
+    provider = _luxor_provider(monkeypatch, client)
+    assert await provider.list_unreferenced(set(), min_age=60) == []
+    assert client._rpc.requests == []
 
 
 async def test_luxor_defaults_to_two_cores_and_two_gib(monkeypatch):
@@ -870,11 +983,13 @@ class _FakeGmiFiles:
 class _FakeGmiSandbox:
     """A GMI sandbox: an id, a state, and the data-plane calls the handle makes."""
 
-    def __init__(self, sandbox_id="gmi-1", state="running", *, key="iabc", domain="gmi.test"):
+    def __init__(self, sandbox_id="gmi-1", state="running", *, key="iabc", domain="gmi.test",
+                 metadata=None):
         self.sandbox_id = sandbox_id
         self.state = state
         self.data = {"sandbox_id": sandbox_id, "state": state, "sandbox_key": key,
-                     "domain": domain, "created_at": "2026-01-01T00:00:00Z"}
+                     "domain": domain, "created_at": "2026-01-01T00:00:00Z",
+                     "metadata": dict(metadata or {})}
         self.ran: list[dict] = []
         self.written: dict[str, bytes] = {}
         self.deleted = False
@@ -942,7 +1057,7 @@ class _FakeGmiSandboxCollection:
 
     async def create(self, **kwargs):
         self._client.created.append(kwargs)
-        sandbox = _FakeGmiSandbox("gmi-new")
+        sandbox = _FakeGmiSandbox("gmi-new", metadata=kwargs.get("metadata"))
         self._client.sandboxes_data.append(sandbox)
         return sandbox
 
@@ -975,11 +1090,12 @@ class _FakeGmiTemplateCollection:
         return SimpleNamespace(items=items, total=len(items), page=page, page_size=page_size)
 
 
-def _gmi_provider(monkeypatch, client, settings=None):
+def _gmi_provider(monkeypatch, client, settings=None, *, instance_id=""):
     from ankacloud.sandbox import gmi
 
     provider = gmi.GmiSandboxProvider(
-        {"api_key": "gmi_x", "template": "ankaloop", **(settings or {})})
+        {"api_key": "gmi_x", "template": "ankaloop", **(settings or {})},
+        instance_id=instance_id)
     monkeypatch.setattr(provider, "_client", lambda: client)
     return provider
 
@@ -1066,10 +1182,12 @@ async def test_gmi_create_requires_a_template(monkeypatch):
 
 async def test_gmi_create_connects_before_it_starts_the_agent(monkeypatch):
     """Commands need the data-plane tokens, which only create/connect return."""
+    from ankacloud.instance import INSTANCE_TAG
     from ankacloud.sandbox import gmi
 
     client = _FakeGmiClient()
-    provider = _gmi_provider(monkeypatch, client, {"idc_name": "us-central-iowa16"})
+    provider = _gmi_provider(monkeypatch, client, {"idc_name": "us-central-iowa16"},
+                             instance_id="inst-a")
 
     handle = await provider.create(envs={"ANKA_API_KEY": "k"}, timeout=600,
                                    config_toml="[server]\nport = 8080\n")
@@ -1078,6 +1196,7 @@ async def test_gmi_create_connects_before_it_starts_the_agent(monkeypatch):
     assert created["template_id"] == "ankaloop"
     assert created["idc_name"] == "us-central-iowa16"
     assert created["timeout"] == 600
+    assert created["metadata"] == {"ankacloud": "1", INSTANCE_TAG: "inst-a"}
     assert client.connected == ["gmi-new"]
     sandbox = client.sandboxes_data[0]
     # the agent home exists before the config lands in it
@@ -1131,18 +1250,35 @@ async def test_gmi_set_timeout_and_kill_do_not_need_a_connect(monkeypatch):
     assert await provider.kill_id("gmi-gone") is True
 
 
-async def test_gmi_orphan_sweep_skips_referenced_and_young_sandboxes(monkeypatch):
-    """A create that has not recorded its id yet must survive the sweep."""
+async def test_gmi_orphan_sweep_only_lists_this_instances_old_sandboxes(monkeypatch):
+    """A create that has not recorded its id yet, another instance's sandbox,
+    and a legacy untagged sandbox must all survive the sweep."""
+    from ankacloud.instance import INSTANCE_TAG
     from ankacloud.sandbox import gmi
 
-    referenced = _FakeGmiSandbox("gmi-live")
-    orphan = _FakeGmiSandbox("gmi-orphan")
-    young = _FakeGmiSandbox("gmi-young")
+    referenced = _FakeGmiSandbox("gmi-live", metadata={INSTANCE_TAG: "inst-a"})
+    orphan = _FakeGmiSandbox("gmi-orphan", metadata={INSTANCE_TAG: "inst-a"})
+    young = _FakeGmiSandbox("gmi-young", metadata={INSTANCE_TAG: "inst-a"})
     young.data["created_at"] = "2099-01-01T00:00:00Z"
-    provider = _gmi_provider(monkeypatch, _FakeGmiClient([referenced, orphan, young]))
+    other = _FakeGmiSandbox("gmi-other", metadata={INSTANCE_TAG: "inst-b"})
+    legacy = _FakeGmiSandbox("gmi-legacy", metadata={"ankacloud": "1"})
+    provider = _gmi_provider(
+        monkeypatch, _FakeGmiClient([referenced, orphan, young, other, legacy]),
+        instance_id="inst-a")
 
     found = await provider.list_unreferenced({"gmi-live"}, min_age=60)
     assert found == ["gmi-orphan"]
+
+
+async def test_gmi_orphan_sweep_skips_without_an_instance_id(monkeypatch):
+    from ankacloud.instance import INSTANCE_TAG
+    from ankacloud.sandbox import gmi
+
+    client = _FakeGmiClient([_FakeGmiSandbox("gmi-old", metadata={INSTANCE_TAG: "inst-a"})])
+    provider = _gmi_provider(monkeypatch, client)
+
+    assert await provider.list_unreferenced(set(), min_age=60) == []
+    assert client.closed is False
 
 
 async def test_gmi_ping_counts_the_accounts_sandboxes(monkeypatch):

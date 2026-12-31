@@ -43,6 +43,7 @@ from luxor_ai import SessionNotFoundError
 from tenki_sandbox._pb import pb
 from tenki_sandbox.aio.process import AsyncProcess
 
+from ..instance import is_owner, owner_metadata
 from .base import CommandResult, SandboxHandle, Unsupported
 from .catalog import LUXOR as SPEC
 
@@ -196,8 +197,9 @@ class LuxorSandboxProvider:
     kind = SPEC.kind
     capabilities = SPEC.capabilities
 
-    def __init__(self, settings: dict) -> None:
+    def __init__(self, settings: dict, *, instance_id: str = "") -> None:
         self.settings = settings
+        self._instance_id = (instance_id or "").strip()
 
     def supports(self, capability: str) -> bool:
         return capability in self.capabilities
@@ -240,6 +242,7 @@ class LuxorSandboxProvider:
                 memory_mb=mem,
                 env=envs,
                 image=image,
+                metadata=owner_metadata(self._instance_id),
                 # Never sticky: Luxor reaps a session at max_duration on its
                 # own, and a sticky one has no deadline at all — a lost
                 # control-plane row then bills until someone notices (a
@@ -306,14 +309,19 @@ class LuxorSandboxProvider:
 
     async def list_unreferenced(self, referenced: set[str], *,
                                 min_age: float) -> list[str] | None:
-        """Live session IDs no thread owns, older than ``min_age``.
+        """Live session IDs this instance owns that no thread points at.
 
-        The SDK's ``SandboxInfo`` drops the session's creation time, so the
-        age comes from the proto the same ``ListWorkspaceSandboxes`` RPC
-        returns (``client._rpc`` is the SDK's own transport). Without an age a
-        session cannot be told from a create that is still in flight, so it is
-        left for a later sweep instead of being terminated.
+        Only sessions whose metadata carries this control plane's instance id
+        are candidates; another control plane sharing the workspace (or a
+        legacy untagged session) is never swept. The SDK's ``SandboxInfo``
+        drops the session's creation time, so the age comes from the proto the
+        same ``ListWorkspaceSandboxes`` RPC returns (``client._rpc`` is the
+        SDK's own transport). Without an age a session cannot be told from a
+        create that is still in flight, so it is left for a later sweep instead
+        of being terminated.
         """
+        if not self._instance_id:
+            return []
         client = self._client()
         cutoff = time.time() - min_age
         try:
@@ -326,6 +334,8 @@ class LuxorSandboxProvider:
                 resp = await client._rpc.list_workspace_sandboxes(req)
                 for session in resp.sessions:
                     if session.id in referenced or session.state not in LIVE_STATES:
+                        continue
+                    if not is_owner(session.metadata, self._instance_id):
                         continue
                     created = session.created_at.seconds if session.HasField("created_at") else 0
                     if not created or created > cutoff:

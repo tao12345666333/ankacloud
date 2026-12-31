@@ -173,8 +173,9 @@ class RuntaSandboxProvider:
     kind = SPEC.kind
     capabilities = SPEC.capabilities
 
-    def __init__(self, settings: dict) -> None:
+    def __init__(self, settings: dict, *, instance_id: str = "") -> None:
         self.settings = settings
+        self._instance_id = (instance_id or "").strip()
 
     def supports(self, capability: str) -> bool:
         return capability in self.capabilities
