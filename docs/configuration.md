@@ -79,7 +79,7 @@ deployments prefer to inject them.
 | `ANKACLOUD_CONFIG_DIR` | `~/.config/ankaloop` | Memory / skills / persona — the single source of truth pushed into every sandbox |
 | `ANKACLOUD_WEB_TOKEN` | empty | Bearer token for `/api/*` and `/portal/*`. Empty = open API, acceptable only on localhost or behind tailnet auth. The live stream, portal pages and GitHub OAuth pass it as `?t=`; see [deployment](deployment.md#security-notes). |
 | `ANKACLOUD_INSTANCE_ID` | empty | Stable id this control plane tags its sandboxes with. The reconciler's orphan sweep only terminates sandboxes carrying this id, so another control plane sharing a provider account (or a temporary instance) never deletes another's sandboxes. Empty = a UUID generated once and stored in SQLite (survives restarts). Set only to adopt an existing identity; legacy untagged sandboxes are not swept automatically. |
-| `ANKACLOUD_LOG_LEVEL` | `INFO` | Log level |
+| `ANKACLOUD_LOG_LEVEL` | `INFO` | Log level for ankacloud's own loggers. The HTTP client loggers (`httpx`, `httpx2`, `httpcore`) stay at `WARNING` so request URLs that embed credentials (such as the Telegram bot token) are never logged. |
 
 ### Per-turn budgets and liveness
 

@@ -41,6 +41,18 @@ from .web.routes import create_web_router, static_routes
 
 logger = logging.getLogger("ankacloud")
 
+#: HTTP client libraries log every request at INFO, including the full URL.
+#: Telegram's Bot API URL embeds the bot token, so these loggers stay at
+#: WARNING and credentials never reach the service log. ankacloud's own
+#: loggers keep ``ANKACLOUD_LOG_LEVEL``.
+_QUIET_LOGGERS = ("httpx", "httpx2", "httpcore")
+
+
+def _configure_logging() -> None:
+    logging.basicConfig(level=os.environ.get("ANKACLOUD_LOG_LEVEL", "INFO"))
+    for name in _QUIET_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
+
 
 def _is_app_shell(request: Request, response) -> bool:
     """The web UI's HTML entry points (``/`` and nothing under /api)."""
@@ -75,7 +87,7 @@ async def lifespan(app: FastAPI):
 
 def build_app(config: Config | None = None) -> FastAPI:
     config = config or Config()
-    logging.basicConfig(level=os.environ.get("ANKACLOUD_LOG_LEVEL", "INFO"))
+    _configure_logging()
 
     # ankaloop resolves its config dir at import time from XDG_CONFIG_HOME,
     # while the control plane owns ANKACLOUD_CONFIG_DIR (memory/skills source
