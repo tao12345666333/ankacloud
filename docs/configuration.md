@@ -42,8 +42,8 @@ Two consequences worth knowing:
 
 | Where | What |
 | --- | --- |
-| Settings → **Sandbox** | Sandbox provider rows (E2B, Luxor, Runta, GMI Cloud, InstaBox, Tensorlake, Daytona, Sandcovery, a self-hosted E2B, or a local **Docker** daemon): API key plus whatever that runtime needs (endpoint, template/image, default machine size), and which row is the default. GMI needs a **template** — it has no base-image launch — and its machine size comes from that template. Sandcovery takes its provider, routing preference and machine size from its **slug** (default `sandcovery/2x4`). Docker needs no credential. |
-| Settings → **Sandbox** → *Sandbox lifecycle & size* | Sandbox lifetime, pause-after-idle, kill-paused-after, default vCPU / RAM (the size applies only to providers that can size a sandbox per thread — Luxor, Runta, InstaBox, Tensorlake, Daytona and Docker; an E2B or GMI sandbox takes its size from its template's build, and a Sandcovery sandbox from its slug) |
+| Settings → **Sandbox** | Sandbox provider rows (E2B, Luxor, Runta, GMI Cloud, InstaBox, Tensorlake, Daytona, Sandcovery, KookaBox, a self-hosted E2B, or a local **Docker** daemon): API key plus whatever that runtime needs (endpoint, template/image, default machine size), and which row is the default. GMI needs a **template** — it has no base-image launch — and its machine size comes from that template. Sandcovery takes its provider, routing preference and machine size from its **slug** (default `sandcovery/2x4`). Docker needs no credential. |
+| Settings → **Sandbox** → *Sandbox lifecycle & size* | Sandbox lifetime, pause-after-idle, kill-paused-after, default vCPU / RAM (the size applies only to providers that can size a sandbox per thread — Luxor, Runta, InstaBox, Tensorlake, Daytona, KookaBox and Docker; an E2B or GMI sandbox takes its size from its template's build, and a Sandcovery sandbox from its slug) |
 | Settings → **Model providers** | Any OpenAI-compatible endpoint (OpenRouter, a gateway, a local vLLM) or a native Anthropic/Gemini provider: api type, base URL, key, models with context/output limits and reasoning effort, which one is the global default |
 | Settings → **Projects** | Per repository: repo URL, default branch, sandbox provider, template, model provider, machine size (sizing providers only), shared env/secrets, sidebar colour |
 | Settings → **Skills** / **MCP servers** | File-backed skills and remote MCP servers |
@@ -64,7 +64,7 @@ deployments prefer to inject them.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `E2B_API_KEY` | empty | E2B API key. Used as the environment-derived E2B provider when no sandbox provider row is the default. |
-| `LUXOR_API_KEY` / `RUNTA_API_KEY` / `GMI_SANDBOX_API_KEY` / `INSTABOX_API_KEY` / `TENSORLAKE_API_KEY` / `DAYTONA_API_KEY` | empty | Same fallback for a Luxor / Runta / GMI / InstaBox / Tensorlake / Daytona provider row whose key field is left empty (unattended installs). `TENKI_API_KEY` (the provider's former name) is still read when `LUXOR_API_KEY` is unset. `GMI_SANDBOX_API_KEY` is also the variable the GMI SDK itself reads. |
+| `LUXOR_API_KEY` / `RUNTA_API_KEY` / `GMI_SANDBOX_API_KEY` / `INSTABOX_API_KEY` / `TENSORLAKE_API_KEY` / `DAYTONA_API_KEY` / `KOOKABOX_API_KEY` | empty | Same fallback for a Luxor / Runta / GMI / InstaBox / Tensorlake / Daytona / KookaBox provider row whose key field is left empty (unattended installs). `TENKI_API_KEY` (the provider's former name) is still read when `LUXOR_API_KEY` is unset. `GMI_SANDBOX_API_KEY` is also the variable the GMI SDK itself reads. |
 | `OR_KEY` | empty | LLM key, used when no model provider row is the global default. |
 | `OR_URL` | empty | LLM base URL, e.g. `https://openrouter.ai/api/v1`. A bare host, an API root and a full `/chat/completions` URL all work. |
 | `OR_MODEL` | `gpt-5.5` | Model name, e.g. `openai/gpt-4o`, `anthropic/claude-sonnet-4`. |
@@ -269,6 +269,21 @@ project's vCPU / RAM fields do not apply. An optional **Image** setting maps to 
 - The provider's **Test** button lists `GET /api/v1/sandboxes`. To inspect from outside:
   `curl -H "Authorization: Bearer $SANDCOVERY_API_KEY" https://www.sandcovery.com/api/v1/sandboxes`.
 
+### KookaBox specifics
+
+A KookaBox provider row holds the API key (made at `https://app.kookabox.dev/keys`), an optional
+image, the kind of box and the default size. Full Linux, the default kind, has `sudo`, `apt` and
+Docker; Light starts faster and has no `sudo`.
+
+- The default size is 1 vCPU, 1 GB of memory and 2 GB of disk. A paused box does not count as
+  running, but keeps its disk. When the account is at its [limits](https://docs.kookabox.dev/good-to-know/limits),
+  creation fails with `403 account_limit`: archive a thread to free its box.
+- The API limits calls per minute. The adapter waits and tries again when it is over.
+- The orphan sweep only deletes boxes named `ankacloud-*` that carry this control plane's instance
+  id; other boxes in the account are left alone.
+- The provider's **Test** button lists `GET /v1/boxes`. To inspect from outside:
+  `curl -H "Authorization: Bearer $KOOKABOX_API_KEY" https://api.kookabox.dev/v1/boxes`.
+
 ### Tensorlake specifics
 
 A Tensorlake sandbox is a cloud-hypervisor microVM; its provider row holds the API key, an optional
@@ -333,7 +348,7 @@ and applies both the reserved and maximum fields so the sandbox runs at exactly 
 The Docker provider runs each thread in a container on a local Docker daemon: an image, a network,
 and nothing to authenticate with. It is the zero-account way to try ankacloud, and it is **not** an
 isolation boundary — containers share this machine's kernel, and the daemon it talks to is root
-there. Use E2B, Luxor, Runta, GMI Cloud, InstaBox, Tensorlake, Daytona or Sandcovery when the code being run is untrusted.
+there. Use E2B, Luxor, Runta, GMI Cloud, InstaBox, Tensorlake, Daytona, Sandcovery or KookaBox when the code being run is untrusted.
 
 | Setting (Settings → Sandbox) | Default | Meaning |
 | --- | --- | --- |

@@ -104,7 +104,7 @@ class ProviderKind:
     A custom provider is a user-declared variant of a verified kind. Only
     kinds with ``customizable`` set have one — E2B's API is the de facto
     standard, so a self-hosted E2B exists; Luxor, Runta, GMI, InstaBox,
-    Tensorlake and Daytona have no compatible implementation. A custom provider may work
+    Tensorlake, Daytona and KookaBox have no compatible implementation. A custom provider may work
     exactly as the kind it is based on, but it has not been tested here, so the UI says so
     and exposes every setting, including the endpoint (``endpoint``
     settings) a verified row keeps fixed.
@@ -380,6 +380,39 @@ SANDCOVERY = ProviderKind(
     ),
 )
 
+KOOKABOX = ProviderKind(
+    kind="kookabox",
+    label="KookaBox",
+    # Pause keeps memory and processes (verified: ``anka serve`` answered
+    # again after pause/start), and a paused box does not count as running. A
+    # box sleeps after an hour without use; the adapter runs a command while a
+    # turn runs (``resize``). ``shell_sudo`` holds for the default Full Linux
+    # box; the adapter drops it for a Light one.
+    capabilities=frozenset({"pause", "files", "fs_home", "ports", "shell_sudo",
+                            "exec_env", "resize", "sizing", "templates"}),
+    default_template="base",
+    settings=(
+        Setting("api_key", "API key", secret=True,
+                help="KookaBox API key. Empty falls back to KOOKABOX_API_KEY."),
+        Setting("base_url", "API endpoint", default="https://api.kookabox.dev", endpoint=True),
+        Setting("image", "Image",
+                help="KookaBox image, e.g. base (the default: Ubuntu with Node.js, Python and "
+                     "git) or browser. Append @version to pin one."),
+        Setting("isolation", "Kind of box", kind="select", default="microvm",
+                options=(("microvm", "Full Linux"), ("gvisor", "Light")),
+                help="Full Linux has its own kernel, and sudo, apt and Docker work. Light "
+                     "starts faster but has no sudo."),
+        Setting("vcpu", "Default vCPU", kind="int", default="1",
+                help="Used when a project does not set its own."),
+        Setting("ram_mb", "Default RAM (MB)", kind="int", default="1024",
+                help="Used when a project does not set its own."),
+        Setting("disk_mb", "Disk (MB)", kind="int", default="2048",
+                help="A paused box keeps its disk."),
+        Setting("default", "Default provider", kind="bool", default="0", row_field="is_default",
+                help="Used for every sandbox whose project does not pick a provider."),
+    ),
+)
+
 #: The agent image the Docker kind starts unless a project or the provider row
 #: names another one. Built from deploy/docker/Dockerfile and published on
 #: every release.
@@ -414,7 +447,8 @@ DOCKER = ProviderKind(
 
 #: The verified kinds a provider row can be based on.
 VERIFIED: dict[str, ProviderKind] = {
-    k.kind: k for k in (E2B, LUXOR, RUNTA, GMI, INSTABOX, TENSORLAKE, DAYTONA, SANDCOVERY, DOCKER)
+    k.kind: k for k in (E2B, LUXOR, RUNTA, GMI, INSTABOX, TENSORLAKE, DAYTONA, SANDCOVERY,
+                         KOOKABOX, DOCKER)
 }
 
 #: Prefix for user-declared kinds: ``custom:<base-kind>``. A row of such a kind
