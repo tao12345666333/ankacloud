@@ -78,6 +78,23 @@ class SandboxHandle:
         """
         return {}
 
+    def traffic_headers_for(self, port: int) -> dict[str, str]:
+        """Extra HTTP headers required to reach an exposed port.
+
+        A provider whose ports carry per-port tokens overrides this; the
+        default is the same headers as ``agent_url``.
+        """
+        return self.traffic_headers
+
+    def api_key_headers(self, api_key: str) -> dict[str, str]:
+        """Extra headers for authenticating to the agent API besides Authorization.
+
+        A provider whose proxy consumes or strips the standard ``Authorization``
+        header can repeat the key in one the agent server also accepts (anka
+        serve reads ``X-API-Key``).
+        """
+        return {}
+
     @property
     def template(self) -> str | None:
         """What the sandbox was created from (recorded, for the UI)."""

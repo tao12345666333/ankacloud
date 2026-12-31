@@ -809,7 +809,8 @@ def create_web_router(threads: ThreadService, projects: ProjectService, *,
             (name, value) for name, value in request.headers.items()
             if name.lower() not in HOP_BY_HOP
         ]
-        headers.extend(sandbox.traffic_headers.items())
+        port_headers = getattr(sandbox, "traffic_headers_for", None)
+        headers.extend((port_headers(port) if port_headers else sandbox.traffic_headers).items())
         body = await request.body()
         req = http_client.build_request(request.method, url, headers=headers, content=body)
         upstream = await http_client.send(req, stream=True, follow_redirects=False)
