@@ -37,6 +37,7 @@ from .catalog import (
     is_custom,
     kind_spec,
 )
+from .daytona import DaytonaSandboxProvider
 from .docker import DockerSandboxProvider
 from .e2b import E2BSandboxProvider
 from .gmi import GmiSandboxProvider
@@ -51,7 +52,7 @@ logger = logging.getLogger(__name__)
 #: The environment variable each kind's key falls back to.
 _ENV_KEYS = {"e2b": "E2B_API_KEY", "luxor": "LUXOR_API_KEY", "runta": "RUNTA_API_KEY",
              "gmi": "GMI_SANDBOX_API_KEY", "instabox": "INSTABOX_API_KEY",
-             "tensorlake": "TENSORLAKE_API_KEY"}
+             "tensorlake": "TENSORLAKE_API_KEY", "daytona": "DAYTONA_API_KEY"}
 
 #: Names an older control plane read for the same key. Still honoured, after
 #: the current one, so an unattended install that was configured before the
@@ -68,6 +69,7 @@ _KIND_CLASSES = {
     "gmi": GmiSandboxProvider,
     "instabox": InstaboxSandboxProvider,
     "tensorlake": TensorlakeSandboxProvider,
+    "daytona": DaytonaSandboxProvider,
 }
 
 

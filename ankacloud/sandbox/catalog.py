@@ -103,8 +103,8 @@ class ProviderKind:
 
     A custom provider is a user-declared variant of a verified kind. Only
     kinds with ``customizable`` set have one — E2B's API is the de facto
-    standard, so a self-hosted E2B exists; Luxor, Runta, GMI, InstaBox and
-    Tensorlake have no compatible implementation. A custom provider may work
+    standard, so a self-hosted E2B exists; Luxor, Runta, GMI, InstaBox,
+    Tensorlake and Daytona have no compatible implementation. A custom provider may work
     exactly as the kind it is based on, but it has not been tested here, so the UI says so
     and exposes every setting, including the endpoint (``endpoint``
     settings) a verified row keeps fixed.
@@ -323,6 +323,35 @@ TENSORLAKE = ProviderKind(
     ),
 )
 
+DAYTONA = ProviderKind(
+    kind="daytona",
+    label="Daytona",
+    # Pause is pause/resume on a persistent sandbox: files, memory and running
+    # processes survive (verified: a background http.server kept serving after
+    # resume); a paused sandbox must be resumed before exec. The lifetime is a
+    # wall-clock timeout with on_timeout=pause, patched by set_timeout while a
+    # turn runs (``resize``). Sandboxes are sized per create in CPU cores
+    # (1 core = 2 vCPU) and MiB (``sizing``).
+    capabilities=frozenset({"pause", "files", "fs_home", "ports", "shell_sudo",
+                            "exec_env", "resize", "sizing", "templates"}),
+    default_template="",
+    settings=(
+        Setting("api_key", "API key", secret=True,
+                help="Daytona API key (dtn_...). Empty falls back to DAYTONA_API_KEY."),
+        Setting("base_url", "API endpoint", default="https://api.daytona.com", endpoint=True),
+        Setting("image", "Image",
+                help="Daytona image name or img_... id; empty boots the platform's default "
+                     "image (daytona-base today)."),
+        Setting("vcpu", "Default vCPU", kind="int", default="2",
+                help="Used when a project does not set its own. Daytona sizes in CPU cores "
+                     "(1 core = 2 vCPU)."),
+        Setting("ram_mb", "Default RAM (MB)", kind="int", default="2048",
+                help="Used when a project does not set its own."),
+        Setting("default", "Default provider", kind="bool", default="0", row_field="is_default",
+                help="Used for every sandbox whose project does not pick a provider."),
+    ),
+)
+
 #: The agent image the Docker kind starts unless a project or the provider row
 #: names another one. Built from deploy/docker/Dockerfile and published on
 #: every release.
@@ -357,7 +386,7 @@ DOCKER = ProviderKind(
 
 #: The verified kinds a provider row can be based on.
 VERIFIED: dict[str, ProviderKind] = {
-    k.kind: k for k in (E2B, LUXOR, RUNTA, GMI, INSTABOX, TENSORLAKE, DOCKER)
+    k.kind: k for k in (E2B, LUXOR, RUNTA, GMI, INSTABOX, TENSORLAKE, DAYTONA, DOCKER)
 }
 
 #: Prefix for user-declared kinds: ``custom:<base-kind>``. A row of such a kind

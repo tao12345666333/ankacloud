@@ -42,8 +42,8 @@ Two consequences worth knowing:
 
 | Where | What |
 | --- | --- |
-| Settings → **Sandbox** | Sandbox provider rows (E2B, Luxor, Runta, GMI Cloud, InstaBox, Tensorlake, a self-hosted E2B, or a local **Docker** daemon): API key plus whatever that runtime needs (endpoint, template/image, default machine size), and which row is the default. GMI needs a **template** — it has no base-image launch — and its machine size comes from that template. Docker needs no credential. |
-| Settings → **Sandbox** → *Sandbox lifecycle & size* | Sandbox lifetime, pause-after-idle, kill-paused-after, default vCPU / RAM (the size applies only to providers that can size a sandbox per thread — Luxor, Runta, InstaBox, Tensorlake and Docker; an E2B or GMI sandbox takes its size from its template's build) |
+| Settings → **Sandbox** | Sandbox provider rows (E2B, Luxor, Runta, GMI Cloud, InstaBox, Tensorlake, Daytona, a self-hosted E2B, or a local **Docker** daemon): API key plus whatever that runtime needs (endpoint, template/image, default machine size), and which row is the default. GMI needs a **template** — it has no base-image launch — and its machine size comes from that template. Docker needs no credential. |
+| Settings → **Sandbox** → *Sandbox lifecycle & size* | Sandbox lifetime, pause-after-idle, kill-paused-after, default vCPU / RAM (the size applies only to providers that can size a sandbox per thread — Luxor, Runta, InstaBox, Tensorlake, Daytona and Docker; an E2B or GMI sandbox takes its size from its template's build) |
 | Settings → **Model providers** | Any OpenAI-compatible endpoint (OpenRouter, a gateway, a local vLLM) or a native Anthropic/Gemini provider: api type, base URL, key, models with context/output limits and reasoning effort, which one is the global default |
 | Settings → **Projects** | Per repository: repo URL, default branch, sandbox provider, template, model provider, machine size (sizing providers only), shared env/secrets, sidebar colour |
 | Settings → **Skills** / **MCP servers** | File-backed skills and remote MCP servers |
@@ -64,7 +64,7 @@ deployments prefer to inject them.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `E2B_API_KEY` | empty | E2B API key. Used as the environment-derived E2B provider when no sandbox provider row is the default. |
-| `LUXOR_API_KEY` / `RUNTA_API_KEY` / `GMI_SANDBOX_API_KEY` / `INSTABOX_API_KEY` / `TENSORLAKE_API_KEY` | empty | Same fallback for a Luxor / Runta / GMI / InstaBox / Tensorlake provider row whose key field is left empty (unattended installs). `TENKI_API_KEY` (the provider's former name) is still read when `LUXOR_API_KEY` is unset. `GMI_SANDBOX_API_KEY` is also the variable the GMI SDK itself reads. |
+| `LUXOR_API_KEY` / `RUNTA_API_KEY` / `GMI_SANDBOX_API_KEY` / `INSTABOX_API_KEY` / `TENSORLAKE_API_KEY` / `DAYTONA_API_KEY` | empty | Same fallback for a Luxor / Runta / GMI / InstaBox / Tensorlake / Daytona provider row whose key field is left empty (unattended installs). `TENKI_API_KEY` (the provider's former name) is still read when `LUXOR_API_KEY` is unset. `GMI_SANDBOX_API_KEY` is also the variable the GMI SDK itself reads. |
 | `OR_KEY` | empty | LLM key, used when no model provider row is the global default. |
 | `OR_URL` | empty | LLM base URL, e.g. `https://openrouter.ai/api/v1`. A bare host, an API root and a full `/chat/completions` URL all work. |
 | `OR_MODEL` | `gpt-5.5` | Model name, e.g. `openai/gpt-4o`, `anthropic/claude-sonnet-4`. |
@@ -258,12 +258,45 @@ any other port exposed through `/portal/` is reachable without credentials at th
   https://api.tensorlake.ai/sandboxes`. Delete stale sandboxes with
   `DELETE https://api.tensorlake.ai/sandboxes/<id>` (same auth).
 
+### Daytona specifics
+
+A Daytona sandbox is a microVM created from a platform image (`daytona-base` by default, or an
+image name / `img_...` id set on the project or provider row); the provider row holds the API key
+(`dtn_...`), the optional image and the default machine size. Sandboxes are created **persistent**
+so pause/resume works — files, memory and running processes survive a pause. The API sizes a
+sandbox in CPU cores (`1 core = 2 vCPU`) and MiB; the adapter converts the project's vCPU count
+and applies both the reserved and maximum fields so the sandbox runs at exactly that size.
+
+- The sandbox runs as `root` with home `/root`; the adapter creates `/home/user` and pins
+  `HOME=/home/user` / `XDG_CONFIG_HOME=/home/user/.config` for every command and for `anka serve`
+  (the default image ships git, curl and python3; ankaloop is installed with uv at first start).
+- Commands run through the sandbox's toolbox proxy (`POST .../processes`); files use
+  `.../files/upload` and `.../files/download` on the same proxy. The API key authenticates both.
+- The lifetime is a wall-clock timeout with `on_timeout=pause` (Daytona's persistent Linux default
+  is 300 s; the adapter sets the control plane's `sandbox_timeout_seconds`). While a turn runs the
+  reconciler patches the lifecycle policy to restart the countdown. Idle threads are parked by the
+  reconciler, and a paused sandbox is resumed on the next message (and by incoming traffic, since
+  `wake_on_request` is on).
+- Port 8080 is published with `PUT /sandboxes/{id}/ports/8080 {"public": true}` and the returned
+  `https://<port>-<uuid>.<domain>/` URL stays the same across pause/resume. It is reachable without
+  a credential (like Tensorlake's user ports), while `anka serve` still requires its `ANKA_API_KEY`
+  (the preview proxy drops `Authorization`, so the adapter also sends the key as `X-API-Key`);
+  ports exposed through `/portal/` are public too.
+- The orphan sweep only deletes `ankacloud-*` sandboxes carrying the `ankacloud=1` label and this
+  control plane's instance id (`ankacloud_instance`), so your own sandboxes and another control
+  plane's sandboxes in the same account are left alone. The provider's **Test**
+  button reports the sandbox count from `GET /sandboxes/search`. To inspect from outside:
+  `curl -H "Authorization: Bearer $DAYTONA_API_KEY"
+  "https://api.daytona.com/sandboxes/search?limit=100"`; delete a stale sandbox with
+  `curl -X DELETE -H "Authorization: Bearer $DAYTONA_API_KEY"
+  https://api.daytona.com/sandboxes/<id>`.
+
 ### Local Docker specifics
 
 The Docker provider runs each thread in a container on a local Docker daemon: an image, a network,
 and nothing to authenticate with. It is the zero-account way to try ankacloud, and it is **not** an
 isolation boundary — containers share this machine's kernel, and the daemon it talks to is root
-there. Use E2B, Luxor, Runta, GMI Cloud, InstaBox or Tensorlake when the code being run is untrusted.
+there. Use E2B, Luxor, Runta, GMI Cloud, InstaBox, Tensorlake or Daytona when the code being run is untrusted.
 
 | Setting (Settings → Sandbox) | Default | Meaning |
 | --- | --- | --- |
