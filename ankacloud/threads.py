@@ -12,7 +12,15 @@ import re
 import uuid
 from typing import TYPE_CHECKING, Callable
 
-from ankaloop.client.exceptions import PromptError
+import httpx
+from ankaloop.client.exceptions import (
+    AuthenticationError,
+    ConnectionError as AnkaloopConnectionError,
+    PromptError,
+    ServerError,
+    SessionError,
+    TimeoutError as AnkaloopTimeoutError,
+)
 
 from .config import Config
 from .events import EventBus
@@ -160,6 +168,42 @@ def _error_text(exc: BaseException) -> str:
     if text and not text.endswith(":"):
         return text
     return f"{type(exc).__name__}: {text}".rstrip(": ").rstrip() or type(exc).__name__
+
+
+def _turn_error_status(exc: BaseException) -> int | None:
+    """HTTP status code carried by a recovery error, if any."""
+    status = getattr(exc, "status_code", None)
+    if isinstance(status, int) and not isinstance(status, bool):
+        return status
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None)
+    if isinstance(status, int) and not isinstance(status, bool):
+        return status
+    return None
+
+
+def _is_transient_recovery_error(exc: BaseException) -> bool:
+    """Whether a recovery poll error should be retried until the deadline.
+
+    Auth failures, session-load failures and other 4xx responses will not fix
+    themselves: retrying them for the full recovery window only hides the real
+    error. Connection/timeout errors and 5xx responses are transient.
+    """
+    if isinstance(exc, (AuthenticationError, SessionError)):
+        return False
+    status = _turn_error_status(exc)
+    if status is not None:
+        return status >= 500 or status in (408, 429)
+    if isinstance(exc, (AnkaloopConnectionError, AnkaloopTimeoutError,
+                        ConnectionError, TimeoutError)):
+        return True
+    if isinstance(exc, (httpx.TimeoutException, httpx.TransportError)):
+        return True
+    # Ankaloop reports a request it could not complete after retries as a
+    # ServerError with no HTTP status; treat that as a transient transport error.
+    if isinstance(exc, ServerError):
+        return True
+    return False
 
 
 def work_branch(thread_id: str, title: str) -> str:
@@ -696,10 +740,28 @@ class ThreadService:
         deadline = loop.time() + window
         logger.warning("recovering %s turn %s by polling the sandbox", thread_id, turn_id)
         result: dict | None = None
+        last_error: str | None = None
         while True:
-            result = await self.runner.recover_turn(thread, turn_id)
-            if result and result.get("status") in TERMINAL_TURN_STATUSES:
-                break
+            try:
+                result = await self.runner.recover_turn(thread, turn_id)
+            except Exception as poll_exc:
+                text = _error_text(poll_exc)
+                logger.warning(
+                    "recovery poll failed for %s turn %s: %s", thread_id, turn_id, text
+                )
+                if not _is_transient_recovery_error(poll_exc):
+                    # Auth/session/4xx failures will not heal by waiting an
+                    # hour: surface the real error and release the thread now.
+                    self.store.update_thread(
+                        thread_id, agent_state="error", current_turn_id=None
+                    )
+                    await self._publish_turn_error(thread_id, turn_id, text, code=code)
+                    return
+                last_error = text
+                result = None
+            else:
+                if result and result.get("status") in TERMINAL_TURN_STATUSES:
+                    break
             if loop.time() >= deadline:
                 result = None
                 break
@@ -714,10 +776,13 @@ class ThreadService:
         # evicted): fall back to an explicit failure instead of hanging.
         self.store.update_thread(thread_id, agent_state="error", current_turn_id=None)
         await self._backfill_tool_events(thread_id, thread, turn_id)
-        await self._publish_turn_error(thread_id, turn_id, (
+        message = (
             f"event stream lost and turn {turn_id} did not finish within the "
             f"{int(window)}s recovery window"
-        ), code=code)
+        )
+        if last_error:
+            message = f"{message}: {last_error}"
+        await self._publish_turn_error(thread_id, turn_id, message, code=code)
         await self._backup_after_turn(thread)
 
     async def _discover_dropped_turn(self, thread_id: str, thread: dict, exc: PromptError,
@@ -900,6 +965,41 @@ class ThreadService:
         except Exception:
             logger.warning("session backup failed", exc_info=True)
 
+    async def _sweep_turn(self, thread: dict, turn_id: str) -> bool:
+        """Poll one orphaned turn; True when a terminal outcome was published."""
+        thread_id = thread["id"]
+        last_error: str | None = None
+        try:
+            result = await self.runner.recover_turn(thread, turn_id, allow_create=False)
+        except Exception as sweep_exc:
+            text = _error_text(sweep_exc)
+            logger.warning(
+                "sweep recovery poll failed for %s turn %s: %s", thread_id, turn_id, text
+            )
+            if not _is_transient_recovery_error(sweep_exc):
+                self.store.update_thread(thread_id, agent_state="error", current_turn_id=None)
+                await self._publish_turn_error(thread_id, turn_id, text)
+                return True
+            result = None
+            last_error = text
+        if result and result.get("status") in TERMINAL_TURN_STATUSES:
+            await self._apply_turn_result(thread_id, turn_id, result, thread)
+            return True
+        started_at = self.store.turn_started_at(thread_id, turn_id)
+        elapsed = now() - (started_at if started_at else (thread.get("last_active_at") or now()))
+        if elapsed >= RECOVER_TIMEOUT_SECONDS:
+            self.store.update_thread(thread_id, agent_state="error", current_turn_id=None)
+            message = (
+                f"turn {turn_id} did not finish within the "
+                f"{int(RECOVER_TIMEOUT_SECONDS)}s recovery window"
+            )
+            if last_error:
+                message = f"{message}: {last_error}"
+            await self._publish_turn_error(thread_id, turn_id, message)
+            return True
+        # Still running or momentarily unreachable: retry on the next tick.
+        return False
+
     async def sweep_interrupted_turns(self) -> int:
         """Surface outcomes of turns orphaned by a control-plane restart.
 
@@ -930,22 +1030,12 @@ class ThreadService:
                 )
                 recovered += 1
                 continue
-            result = await self.runner.recover_turn(thread, turn_id, allow_create=False)
-            if result and result.get("status") in TERMINAL_TURN_STATUSES:
-                await self._apply_turn_result(thread["id"], turn_id, result, thread)
-                recovered += 1
-                continue
-            started_at = self.store.turn_started_at(thread["id"], turn_id)
-            elapsed = now() - (started_at if started_at else (thread.get("last_active_at") or now()))
-            if elapsed >= RECOVER_TIMEOUT_SECONDS:
-                self.store.update_thread(thread["id"], agent_state="error", current_turn_id=None)
-                await self._publish_turn_error(
-                    thread["id"], turn_id,
-                    f"turn {turn_id} did not finish within the "
-                    f"{int(RECOVER_TIMEOUT_SECONDS)}s recovery window",
-                )
-                recovered += 1
-            # Still running or momentarily unreachable: retry on the next tick.
+            try:
+                if await self._sweep_turn(thread, turn_id):
+                    recovered += 1
+            except Exception:
+                # One bad thread must never abort the sweep for the rest.
+                logger.exception("sweep recovery failed for thread %s", thread["id"])
         return recovered
 
     async def cancel(self, thread_id: str, *, force: bool = False) -> None:
