@@ -182,6 +182,18 @@ def _turn_error_status(exc: BaseException) -> int | None:
     return None
 
 
+def _is_session_load_failure(exc: BaseException) -> bool:
+    """True when the sandbox could not load the session snapshot.
+
+    ankaloop reports a corrupt or unreadable session file as a ``ServerError``
+    with HTTP 500 and a message like ``Could not load session <id>: Unterminated
+    string ...``. A 500 response is normally transient, but retrying a broken
+    snapshot for the full recovery window only hides the real error.
+    """
+    text = str(exc).lower()
+    return "could not load session" in text or "failed to load session" in text
+
+
 def _is_transient_recovery_error(exc: BaseException) -> bool:
     """Whether a recovery poll error should be retried until the deadline.
 
@@ -190,6 +202,8 @@ def _is_transient_recovery_error(exc: BaseException) -> bool:
     error. Connection/timeout errors and 5xx responses are transient.
     """
     if isinstance(exc, (AuthenticationError, SessionError)):
+        return False
+    if _is_session_load_failure(exc):
         return False
     status = _turn_error_status(exc)
     if status is not None:

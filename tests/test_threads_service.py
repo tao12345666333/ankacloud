@@ -388,6 +388,34 @@ async def test_recovery_auth_error_surfaces_immediately(service, store, monkeypa
     assert svc.runner.recover_calls == ["turn-401"]
 
 
+async def test_recovery_session_load_500_surfaces_immediately(service, store, monkeypatch):
+    """A 500 session-load failure is not transient; fail fast with its message."""
+    import ankacloud.threads as threads_mod
+    from ankaloop.client.exceptions import ServerError
+
+    monkeypatch.setattr(threads_mod, "RECOVER_POLL_SECONDS", 0.01)
+    svc = service
+    svc.runner.prompt = _stream_drop_prompt("turn-session-load")
+    message = "Could not load session t-x: Unterminated string starting at: line 1 column 1"
+
+    async def broken_session(thread):
+        raise ServerError(message, status_code=500)
+
+    svc.runner.ensure_ready = broken_session
+    thread = svc.create_thread(title="t")
+    await svc.send(thread["id"], "hi")
+    task = svc._turn_tasks[thread["id"]]
+    await asyncio.wait_for(task, timeout=2)
+
+    assert task.exception() is None
+    t = store.get_thread(thread["id"])
+    assert t["agent_state"] == "error" and t["current_turn_id"] is None
+    errors = [e for e in store.get_events(thread["id"]) if e["type"] == "turn.error"]
+    assert len(errors) == 1
+    assert errors[-1]["payload"]["error"] == message
+    assert svc.runner.recover_calls == ["turn-session-load"]
+
+
 async def test_recovery_http_401_reports_status_and_body(service, store, monkeypatch):
     import ankacloud.threads as threads_mod
     from ankacloud.runner import SandboxHTTPError
