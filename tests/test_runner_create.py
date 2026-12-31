@@ -615,6 +615,9 @@ async def test_resume_does_not_touch_the_profile(config, store):
     assert not any(c.startswith("rm -rf") or "rm -rf" in c for c in cmds)
     # the repo's own resume hook still runs
     assert any(".agents/resume" in c for c in cmds)
+    # the resumed sandbox is recorded as running again (so the reconciler can
+    # extend it during a long turn and pause it when the thread goes idle)
+    assert store.get_thread(thread["id"])["sandbox_state"] == "running"
     steps = [e["payload"]["step"] for e in store.get_events(thread["id"])
              if e["type"] == "sandbox.setup"]
     assert "profile" not in steps
