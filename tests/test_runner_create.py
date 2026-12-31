@@ -1,6 +1,9 @@
 """AgentRunner._create for project threads (docs/PROJECTS.md §9.1 step 5)."""
 
+import json
 import pathlib
+
+import pytest
 
 import ankacloud.runner as runner_mod
 from ankaloop.client import SessionNotFoundError
@@ -356,6 +359,127 @@ async def test_ensure_session_restores_stale_disk(config, store, monkeypatch):
     assert sandbox.files[SESSION_FILE] == _snapshot(3)
     # and the session is (re)created so ankaloop reloads the snapshot
     assert _FakeAnkaloop.created == [("t-1234abcd", REPO_DIR)]
+
+
+# -- backup_session read and snapshot validation --------------------------
+
+
+class _CappedCatSandbox(FakeSandbox):
+    """FakeSandbox whose exec output is capped at 1 MiB, like InstaBox."""
+
+    async def run(self, cmd, *, timeout=60, cwd=None, envs=None):
+        self.commands.append({"cmd": cmd, "cwd": cwd})
+        if cmd.startswith("cat "):
+            return 0, self.files.get(SESSION_FILE, "")[:1024 * 1024], ""
+        return 0, "", ""
+
+
+async def test_backup_session_reads_full_snapshot_through_the_files_api(config, store):
+    """InstaBox's exec cap truncated large sessions; the files API does not."""
+    full = json.dumps({"session_id": "t-1234abcd", "revision": 7,
+                       "history": ["x" * (1024 * 1024 + 100)]})
+    assert len(full) > 1024 * 1024
+    thread = make_thread(store)
+    store.update_thread(thread["id"], sandbox_id="sbx-1")
+    runner = make_runner(config, store)
+    sandbox = _CappedCatSandbox()
+    sandbox.files[SESSION_FILE] = full
+    runner.providers.provider.sandbox = sandbox
+
+    stored = await runner.backup_session(store.get_thread(thread["id"]))
+
+    assert stored == full
+    assert store.get_thread(thread["id"])["session_backup"] == full
+    assert not any("cat " in c["cmd"] for c in sandbox.commands)
+
+
+@pytest.mark.parametrize("payload", [
+    "",
+    '{"session_id": "t-1234abcd", "revision": 5',
+    '["not", "a", "dict"]',
+])
+async def test_backup_session_rejects_invalid_snapshot_without_clobbering_backup(
+        config, store, caplog, payload):
+    thread = make_thread(store)
+    good = _snapshot(4)
+    store.update_thread(thread["id"], sandbox_id="sbx-1", session_backup=good)
+    runner = make_runner(config, store)
+    sandbox = runner.providers.provider.sandbox
+    sandbox.files[SESSION_FILE] = payload
+
+    with caplog.at_level("WARNING", logger="ankacloud.runner"):
+        stored = await runner.backup_session(store.get_thread(thread["id"]))
+
+    assert stored is None
+    assert store.get_thread(thread["id"])["session_backup"] == good
+    assert "not a valid JSON snapshot" in caplog.text
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError, RuntimeError])
+async def test_backup_session_read_errors_leave_the_backup_alone(config, store, error):
+    class _UnreadableSandbox(FakeSandbox):
+        async def files_read(self, path):
+            raise error("unreadable")
+
+    thread = make_thread(store)
+    good = _snapshot(4)
+    store.update_thread(thread["id"], sandbox_id="sbx-1", session_backup=good)
+    runner = make_runner(config, store)
+    runner.providers.provider.sandbox = _UnreadableSandbox()
+
+    assert await runner.backup_session(store.get_thread(thread["id"])) is None
+    assert store.get_thread(thread["id"])["session_backup"] == good
+
+
+async def test_ensure_session_skips_and_discards_corrupt_stored_backup(
+        config, store, monkeypatch, caplog):
+    thread = make_thread(store)
+    corrupt = _snapshot(3)[:-4]
+    thread["session_backup"] = corrupt
+    store.update_thread(thread["id"], session_backup=corrupt)
+    sandbox = _DiskSandbox(None)
+    _ensure_kwargs(sandbox, thread, _FakeAnkaloop, monkeypatch)
+    runner = make_runner(config, store)
+
+    assert not await runner._backup_newer_than_disk(sandbox, thread["id"], corrupt)
+    with caplog.at_level("WARNING", logger="ankacloud.runner"):
+        await runner._ensure_session(sandbox, thread, "key", restore=True)
+
+    assert SESSION_FILE not in sandbox.files
+    assert store.get_thread(thread["id"])["session_backup"] is None
+    assert _FakeAnkaloop.created == [("t-1234abcd", REPO_DIR)]
+    assert "corrupt" in caplog.text
+
+
+async def test_restore_missing_session_skips_and_discards_corrupt_backup(
+        config, store, caplog):
+    thread = make_thread(store)
+    corrupt = _snapshot(3)[:-4]
+    thread["session_backup"] = corrupt
+    store.update_thread(thread["id"], session_backup=corrupt)
+    runner = make_runner(config, store)
+    sandbox = _DiskSandbox(None)
+
+    with caplog.at_level("WARNING", logger="ankacloud.runner"):
+        note = await runner._restore_missing_session(sandbox, thread, note="resume done")
+
+    assert SESSION_FILE not in sandbox.files
+    assert store.get_thread(thread["id"])["session_backup"] is None
+    assert "corrupt" in note
+    assert "corrupt" in caplog.text
+
+
+async def test_restore_missing_session_restores_valid_backup(config, store):
+    thread = make_thread(store)
+    backup = '{"session_id": "t-1234abcd", "history": ["kept"]}'
+    thread["session_backup"] = backup
+    runner = make_runner(config, store)
+    sandbox = _DiskSandbox(None)
+
+    note = await runner._restore_missing_session(sandbox, thread, note="resume done")
+
+    assert sandbox.files[SESSION_FILE] == backup
+    assert "restored" in note
 
 
 def test_thread_url(config):
