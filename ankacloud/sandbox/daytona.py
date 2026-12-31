@@ -15,8 +15,11 @@ the sandbox's toolbox proxy (``toolbox_proxy_url`` from the sandbox record,
   persistent Linux sandbox can pause and resume. Pause keeps memory, files and
   running processes (verified: a background ``http.server`` survived
   pause/resume), and the API answers a toolbox request on a paused sandbox by
-  resuming it when ``wake_on_request`` is set. ``connect()`` resumes/waits
-  explicitly before returning the handle.
+  resuming it when ``wake_on_request`` is set. A ``stopped`` sandbox
+  cold-boots on ``POST /start``: the disk stays, but processes and memory are
+  gone (``anka serve`` has to be started again; the runtime script re-reads
+  the environment saved in ``.ankacloud-runtime.env``). ``connect()``
+  resumes/starts and waits explicitly before returning the handle.
 - exec is ``POST <toolbox>/<id>/processes?waitMs=...&logs=text`` with
   ``shellCommand`` / ``timeoutMs`` / ``cwd`` / ``env``; a process that is still
   running after the create hold is awaited through
@@ -70,6 +73,9 @@ AGENT_PORT = 8080
 VENV_DIR = "/home/user/anka-venv"
 RUNTIME_SCRIPT_PATH = "/home/user/.ankacloud-runtime.sh"
 RUNTIME_LOG = "/home/user/.ankacloud-bootstrap.log"
+#: The daemon's environment, kept on the sandbox disk so a cold start (stop ->
+#: start, which discards processes and memory) can start ``anka serve`` again.
+RUNTIME_ENV_PATH = "/home/user/.ankacloud-runtime.env"
 
 #: Longest lifetime a sandbox may have (the organization's timeout ceiling).
 MAX_TIMEOUT_SECONDS = 86400
@@ -89,6 +95,11 @@ set -euo pipefail
 export HOME={AGENT_HOME}
 export XDG_CONFIG_HOME="$HOME/.config"
 export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+if [ -f {RUNTIME_ENV_PATH} ]; then
+  set -a
+  . {RUNTIME_ENV_PATH}
+  set +a
+fi
 mkdir -p "$HOME/.config/ankaloop"
 VENV={VENV_DIR}
 if [ -x "$VENV/bin/anka" ]; then
@@ -407,6 +418,16 @@ class DaytonaSandbox(SandboxHandle):
     async def start_daemon(self, script: str, *, path: str, log_path: str,
                            envs: dict[str, str] | None = None) -> None:
         await self.files_write(path, script)
+        if envs is not None:
+            # Keep the daemon's environment on disk: a cold start from
+            # ``stopped`` discards the process (and its env), so connect()
+            # starts the script again and it re-reads this file.
+            env_file = "".join(
+                f"{key}={shlex.quote(str(value))}\n" for key, value in sorted(envs.items())
+            )
+            await self.files_write(RUNTIME_ENV_PATH, env_file)
+            await self.run(f"chmod 600 {shlex.quote(RUNTIME_ENV_PATH)}",
+                           timeout=30, cwd=AGENT_HOME)
         # Detach the daemon's streams so the exec shell returns; a paused
         # sandbox keeps the process running (verified).
         await self.run(
@@ -510,7 +531,15 @@ class DaytonaSandboxProvider:
             )
             status = str(data.get("status") or "").lower()
             if status == "running":
-                return self._handle(data, None)
+                handle = self._handle(data, None)
+                if start_sent:
+                    # A stop -> start cold-boots from disk: files stay, but
+                    # processes and memory are gone, so ``anka serve`` has to
+                    # be started again (the runtime script re-reads the env
+                    # file written at create time).
+                    await handle.start_daemon(RUNTIME_SCRIPT, path=RUNTIME_SCRIPT_PATH,
+                                              log_path=RUNTIME_LOG)
+                return handle
             if status in ("deleted", "deleting", "failed", "lost"):
                 error = data.get("error")
                 detail = error.get("message") if isinstance(error, dict) else error
