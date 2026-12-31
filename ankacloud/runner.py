@@ -198,6 +198,11 @@ class AgentRunner:
                 # recorded preview URL is gone with it.
                 await self._ensure_agent_url(sandbox, thread, reused=not was_paused)
             resumed = sandbox is not None and was_paused
+            if resumed:
+                # The sandbox is running again: keep the row in sync so the
+                # reconciler can extend it during a turn and pause it again
+                # once the thread is idle.
+                await self._update(thread, sandbox_state="running")
         if sandbox is None:
             sandbox, api_key = await self._create(thread)
         await self._ensure_agent_url(sandbox, thread)
