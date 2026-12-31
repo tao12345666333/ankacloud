@@ -7,6 +7,27 @@ from fastapi.testclient import TestClient
 import ankacloud.main as main_mod
 
 
+def test_http_client_loggers_stay_at_warning(tmp_path, monkeypatch):
+    """Regression: httpx logs full request URLs at INFO; Telegram URLs embed the bot token."""
+    import logging
+
+    from ankaloop.memory import reset_memory_manager
+
+    monkeypatch.setenv("E2B_API_KEY", "test")
+    monkeypatch.setenv("ANKACLOUD_DB", str(tmp_path / "t.db"))
+    monkeypatch.setenv("ANKACLOUD_CONFIG_DIR", str(tmp_path / "cfg"))
+    for name in ("httpx", "httpx2", "httpcore", "httpcore.http11"):
+        logging.getLogger(name).setLevel(logging.NOTSET)
+
+    reset_memory_manager()
+    main_mod.build_app()
+    reset_memory_manager()
+
+    for name in ("httpx", "httpx2", "httpcore"):
+        assert logging.getLogger(name).level == logging.WARNING
+    assert not logging.getLogger("httpcore.http11").isEnabledFor(logging.INFO)
+
+
 def test_app_lifespan_starts_and_stops(tmp_path, monkeypatch):
     """Regression: the lifespan must run cleanly at startup and shutdown.
 
