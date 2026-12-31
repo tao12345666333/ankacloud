@@ -64,15 +64,21 @@ def session_cwd(thread: dict) -> str:
     return "/home/user"
 
 
-def _snapshot_revision(data: str | None) -> int | None:
-    """Extract the revision from a session snapshot JSON, or None."""
+def _snapshot_dict(data: str | None) -> dict | None:
+    """Parse a session snapshot; a backup must be a JSON object."""
     if not data:
         return None
     try:
         value = json.loads(data)
     except (ValueError, TypeError):
         return None
-    if not isinstance(value, dict):
+    return value if isinstance(value, dict) else None
+
+
+def _snapshot_revision(data: str | None) -> int | None:
+    """Extract the revision from a session snapshot JSON, or None."""
+    value = _snapshot_dict(data)
+    if value is None:
         return None
     revision = value.get("revision")
     if isinstance(revision, int) and not isinstance(revision, bool):
@@ -342,6 +348,9 @@ class AgentRunner:
             return note
         backup = thread.get("session_backup")
         if backup:
+            if _snapshot_dict(backup) is None:
+                await self._discard_corrupt_backup(thread)
+                return f"{note}\n(stored session backup is corrupt and was discarded; restore skipped)"
             try:
                 await sandbox.files_write(session_file, backup)
             except Exception as exc:
@@ -350,6 +359,16 @@ class AgentRunner:
             logger.info("restored the session backup of %s into its sandbox", thread["id"])
             return f"{note}\n(restored the control plane's session backup)"
         return note
+
+    async def _discard_corrupt_backup(self, thread: dict) -> None:
+        """Drop a stored backup that is not valid JSON instead of retrying it.
+
+        A truncated or otherwise corrupt snapshot can never restore a session;
+        leaving it in the row makes every turn retry the same broken restore.
+        """
+        logger.warning("session %s: stored session backup is corrupt and was discarded; "
+                       "restore skipped", thread["id"])
+        await self._update(thread, session_backup=None)
 
     @staticmethod
     async def _session_file_present(sandbox, session_file: str) -> bool:
@@ -697,7 +716,9 @@ class AgentRunner:
                 pass
             if restore:
                 backup = thread.get("session_backup")
-                if backup and await self._backup_newer_than_disk(sandbox, session_id, backup):
+                if backup and _snapshot_dict(backup) is None:
+                    await self._discard_corrupt_backup(thread)
+                elif backup and await self._backup_newer_than_disk(sandbox, session_id, backup):
                     try:
                         await sandbox.files_write(
                             SESSION_FILE.format(session_id=session_id), backup
@@ -725,6 +746,8 @@ class AgentRunner:
         unreadable disk file — the normal lost-sandbox recovery case — means
         the backup should be restored.
         """
+        if _snapshot_dict(backup) is None:
+            return False
         try:
             disk = await sandbox.files_read(SESSION_FILE.format(session_id=session_id))
         except Exception:
@@ -897,24 +920,34 @@ class AgentRunner:
         return resp.json().get("events", [])
 
     async def backup_session(self, thread: dict) -> str | None:
-        """Copy the sandbox-local session snapshot into the control plane DB."""
+        """Copy the sandbox-local session snapshot into the control plane DB.
+
+        Reads through the files API: InstaBox's exec API caps stdout at 1 MiB,
+        which silently truncated larger snapshots when read with ``cat``.
+        """
         if not thread.get("sandbox_id"):
             return None
         try:
             sandbox = await self.provider_for(thread).connect(thread["sandbox_id"], timeout=60)
         except Exception:
             return None
+        session_file = SESSION_FILE.format(session_id=thread["id"])
         try:
-            code, out, _err = await sandbox.run(
-                f"cat {SESSION_FILE.format(session_id=thread['id'])} 2>/dev/null", timeout=15
+            raw = await sandbox.files_read(session_file)
+        except FileNotFoundError:
+            return None
+        except Exception as exc:
+            logger.warning("session backup read failed for %s: %r", thread["id"], exc)
+            return None
+        data = raw.strip() if isinstance(raw, str) else ""
+        if _snapshot_dict(data) is None:
+            logger.warning(
+                "session backup for %s is not a valid JSON snapshot; keeping the existing backup",
+                thread["id"],
             )
-            if code == 0 and out.strip():
-                data = out.strip()
-                await self._update(thread, session_backup=data)
-                return data
-        finally:
-            pass
-        return None
+            return None
+        await self._update(thread, session_backup=data)
+        return data
 
     async def can_pause(self, thread: dict) -> bool:
         """Whether the thread's provider can park its sandbox instead of killing it."""
