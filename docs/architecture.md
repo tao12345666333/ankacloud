@@ -122,7 +122,7 @@ Connection failures and other read errors, including permission failures, return
 a short message that omits provider details.
 
 Verified today: **E2B** (cloud and self-hosted), **Luxor**, **Runta**, **GMI Cloud**,
-**InstaBox**, **Tensorlake**, **Daytona**, **Sandcovery**, and **Docker** — one local container per thread, the zero-account
+**InstaBox**, **Tensorlake**, **Daytona**, **Sandcovery**, **KookaBox**, and **Docker** — one local container per thread, the zero-account
 way to try the project. A self-hosted E2B is declared as a custom provider and is presented as unverified,
 because that exact deployment has not been exercised here.
 
@@ -190,6 +190,18 @@ where the instance segment is derived from this control plane's instance id; the
 considers that prefix, leaving the user's own sandboxes, another control plane's sandboxes and
 legacy untagged ones alone.
 
+KookaBox runs one Linux box per thread: Full Linux (its own kernel, `sudo`, `apt` and Docker) by
+default, or Light. Pause keeps memory and processes; if they could not be kept, `connect()` starts
+`anka serve` again from the files on disk. The login user is `sandbox`, so the adapter creates
+`/home/user` and exports `HOME`/`XDG_CONFIG_HOME` in every command (the API does not take `HOME` as
+a variable). The sandbox's variables are stored as box secrets, which every process gets, also
+after a cold start. Preview URLs follow from the box id and are private: the control plane sends
+the box's key in `X-Kookabox-Key`. A box sleeps after an hour without use, and a process waiting on
+a model call is not use, so `set_timeout()` runs a command on every reconciler tick of a running
+turn. `connect()` reuses a box it has seen running in the last 15 seconds, because the API
+limits calls per minute and the portal connects for every request. The orphan sweep only
+considers `ankacloud-*` boxes tagged with this instance.
+
 Docker is a local runtime, not an isolation boundary: containers share the host kernel and its
 Docker daemon. It publishes only the agent port, so `/portal/` preview URLs are unavailable, and it
 places sandboxes on the control plane's own Docker network when the control plane runs in a
@@ -218,7 +230,7 @@ ankacloud/
   reconciler.py pause / extend / recreate / archive / orphan sweep
   store.py      SQLite: threads, events, providers, settings
   events.py     event bus + SSE fan-out
-  sandbox/      provider catalogue + E2B / Docker / Luxor / Runta / GMI / InstaBox / Tensorlake / Daytona / Sandcovery, lifecycle settings
+  sandbox/      provider catalogue + E2B / Docker / Luxor / Runta / GMI / InstaBox / Tensorlake / Daytona / Sandcovery / KookaBox, lifecycle settings
   memory/       memory API, profile push, dreamer
   home/         the resident home agent and its tools
   channels/     Telegram channel, completion notifications

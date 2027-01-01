@@ -42,6 +42,7 @@ from .docker import DockerSandboxProvider
 from .e2b import E2BSandboxProvider
 from .gmi import GmiSandboxProvider
 from .instabox import InstaboxSandboxProvider
+from .kookabox import KookaboxSandboxProvider
 from .runta import RuntaSandboxProvider
 from .sandcovery import SandcoverySandboxProvider
 from .settings import SandboxSettings
@@ -54,7 +55,7 @@ logger = logging.getLogger(__name__)
 _ENV_KEYS = {"e2b": "E2B_API_KEY", "luxor": "LUXOR_API_KEY", "runta": "RUNTA_API_KEY",
              "gmi": "GMI_SANDBOX_API_KEY", "instabox": "INSTABOX_API_KEY",
              "tensorlake": "TENSORLAKE_API_KEY", "daytona": "DAYTONA_API_KEY",
-             "sandcovery": "SANDCOVERY_API_KEY"}
+             "sandcovery": "SANDCOVERY_API_KEY", "kookabox": "KOOKABOX_API_KEY"}
 
 #: Names an older control plane read for the same key. Still honoured, after
 #: the current one, so an unattended install that was configured before the
@@ -73,6 +74,7 @@ _KIND_CLASSES = {
     "tensorlake": TensorlakeSandboxProvider,
     "daytona": DaytonaSandboxProvider,
     "sandcovery": SandcoverySandboxProvider,
+    "kookabox": KookaboxSandboxProvider,
 }
 
 
