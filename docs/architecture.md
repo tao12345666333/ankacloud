@@ -99,21 +99,24 @@ serves them at `GET /api/attachments/{id}` for the Web UI — thumbnails, replay
 link; `?t=` works like the event stream. The Web UI accepts images via the attach button, paste
 and drag-and-drop.
 
-ankaloop 0.21's prompt transport is text-only (`PromptRequest.content` is a string and
-`TurnService` passes a string to the model), so the control plane bridges images into the turn:
+Delivery is native multimodal input, not a description of the image:
 
-- **sandbox threads**: the bytes are written to
-  `/home/user/.ankacloud/attachments/<attachment id>-<name>` (outside the repo checkout, so an
-  attachment cannot dirty git) and the prompt names the path, so the agent can process the file
-  with its tools;
-- **threads and the Home session**: the thread's own OpenAI-compatible provider is asked for a
-  detailed description (visible text verbatim, layout, UI elements, objects), which is embedded in
-  the prompt text. A missing key, a non-`openai` provider or a failed call degrades to a note that
-  the description is unavailable — the turn still runs.
+- a **sandbox thread** passes the images as content blocks on the ankaloop prompt
+  (`session.prompt_stream(text, images=[{"data": "<base64>", "mime_type": "image/png"}])`);
+- the **Home session** does the same on its embedded `agent.run(text, images=...)`.
 
-Once ankaloop accepts multimodal prompt content blocks, that vision call can become a fallback and
-images can travel as model image blocks instead of a text description. Telegram photos are not
-handled yet (the Telegram channel routes text only).
+ankaloop stores the images in the session history as canonical blocks, so later turns and a
+model switch still have them. Whether the model actually receives an image follows ankaloop's
+capability gate: the model's `supports_images` setting wins, then models.dev input modalities,
+and unknown models default to text-only — a text-only target gets the placeholder
+`(image omitted: model does not support images)` instead of a provider 400. The per-model
+**images: auto / yes / no** select in the Web provider form writes `supports_images` into
+`[chat.model_config]` (for both the sandbox `config.toml` and the Home agent).
+
+`read_file` inside a sandbox supports images the same way: reading a PNG/JPEG/GIF/WebP returns
+the image block with the tool result, so the model sees it when it supports images. Telegram
+photos are not handled yet (the channel routes text only), and steering messages stay text-only
+in the Web UI.
 
 ## Sandbox lifecycle
 

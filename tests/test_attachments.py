@@ -1,25 +1,19 @@
-"""Image attachments: decoding, storage, vision note, API and sandbox delivery."""
+"""Image attachments: decoding, storage, API, and image blocks to ankaloop."""
 
 import asyncio
 import base64
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 import ankacloud.attachments as attachments_mod
 import ankacloud.main as main_mod
-import ankacloud.threads as threads_mod
-from conftest import FakeProviderService
-
+import ankacloud.runner as runner_mod
 from ankacloud.attachments import (
     AttachmentError,
     DecodedImage,
-    DescriptionError,
     attachment_meta,
-    build_image_note,
     decode_images,
-    describe_image,
     sanitize_filename,
 )
 from ankacloud.runner import AgentRunner
@@ -29,21 +23,11 @@ PNG_BYTES = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 )
 PNG_DATA_URL = "data:image/png;base64," + base64.b64encode(PNG_BYTES).decode()
+PNG_B64 = base64.b64encode(PNG_BYTES).decode()
 
 
 def _image(name="shot.png"):
     return DecodedImage(name=name, mime="image/png", size=len(PNG_BYTES), data=PNG_BYTES)
-
-
-def _provider(**over):
-    provider = {
-        "api_type": "openai",
-        "base_url": "https://gw.example/v1",
-        "model": "group/vision-model",
-        "api_key": "test-key",
-    }
-    provider.update(over)
-    return provider
 
 
 # -- decoding ---------------------------------------------------------------
@@ -58,7 +42,7 @@ def test_decode_images_accepts_a_data_url_and_sniffs_the_mime():
 
 
 def test_decode_images_uses_the_sniffed_type_not_the_declared_one():
-    data_url = "data:text/html;base64," + base64.b64encode(PNG_BYTES).decode()
+    data_url = "data:text/html;base64," + PNG_B64
     [image] = decode_images([{"data": data_url}])
     assert image.mime == "image/png"
     assert image.name == "image.png"
@@ -117,108 +101,18 @@ def test_store_attachment_roundtrip(store):
     assert store.get_attachment("att-missing") is None
 
 
-# -- prompt note ------------------------------------------------------------
-
-
-async def test_build_image_note_includes_description_and_path(monkeypatch):
-    async def fake_describe(provider, image):
-        return "A red square."
-
-    monkeypatch.setattr(attachments_mod, "describe_image", fake_describe)
-    image = {"id": "att-1", "name": "shot.png", "mime": "image/png",
-             "size": len(PNG_BYTES), "data": PNG_BYTES}
-    note = await build_image_note(
-        [image], provider=_provider(),
-        paths={"att-1": "/home/user/.ankacloud/attachments/att-1-shot.png"},
-    )
-    assert note.startswith(
-        f"[attached image 1/1: shot.png (image/png, {len(PNG_BYTES)} bytes)]"
-    )
-    assert "path: /home/user/.ankacloud/attachments/att-1-shot.png" in note
-    assert "description:\nA red square." in note
-    assert note.endswith("[/attached image]")
-
-
-async def test_build_image_note_degrades_without_a_vision_provider(monkeypatch):
-    async def fail(*_a, **_k):  # pragma: no cover - must not be called
-        raise AssertionError("describe_image should not run")
-
-    monkeypatch.setattr(attachments_mod, "describe_image", fail)
-    image = {"id": "att-1", "name": "shot.png", "mime": "image/png",
-             "size": len(PNG_BYTES), "data": PNG_BYTES}
-    note = await build_image_note(
-        [image], provider=_provider(api_key=""),
-        paths={"att-1": "/home/user/.ankacloud/attachments/att-1-shot.png"},
-    )
-    assert "description unavailable: the LLM provider has no API key" in note
-    assert "path: /home/user/.ankacloud/attachments/att-1-shot.png" in note
-
-
-async def test_build_image_note_degrades_when_the_description_call_fails(monkeypatch):
-    async def broken(provider, image):
-        raise DescriptionError("provider returned HTTP 400: image input not supported")
-
-    monkeypatch.setattr(attachments_mod, "describe_image", broken)
-    image = {"id": "att-1", "name": "shot.png", "mime": "image/png",
-             "size": len(PNG_BYTES), "data": PNG_BYTES}
-    note = await build_image_note([image], provider=_provider())
-    assert "description unavailable: provider returned HTTP 400" in note
-    assert "path:" not in note
-
-
-async def test_describe_image_sends_an_openai_image_block():
-    seen = {}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen["url"] = str(request.url)
-        seen["auth"] = request.headers["authorization"]
-        seen["body"] = httpx.Response(200, content=request.content).json()
-        return httpx.Response(200, json={
-            "choices": [{"message": {"role": "assistant", "content": "A red square."}}],
-        })
-
-    text = await describe_image(
-        _provider(), {"mime": "image/png", "data": PNG_BYTES},
-        transport=httpx.MockTransport(handler),
-    )
-    assert text == "A red square."
-    assert seen["url"] == "https://gw.example/v1/chat/completions"
-    assert seen["auth"] == "Bearer test-key"
-    assert seen["body"]["model"] == "group/vision-model"
-    blocks = seen["body"]["messages"][0]["content"]
-    assert blocks[0]["type"] == "text"
-    assert blocks[1]["type"] == "image_url"
-    assert blocks[1]["image_url"]["url"].startswith("data:image/png;base64,")
-
-
-async def test_describe_image_raises_on_a_provider_error():
-    def handler(request):
-        return httpx.Response(400, json={"error": {"message": "image input not supported"}})
-
-    with pytest.raises(DescriptionError, match="HTTP 400"):
-        await describe_image(
-            _provider(), {"mime": "image/png", "data": PNG_BYTES},
-            transport=httpx.MockTransport(handler),
-        )
-
-
 # -- thread turn ------------------------------------------------------------
 
 
-async def test_thread_send_with_image_stores_attachment_and_prompts(service, store, monkeypatch):
+async def test_thread_send_with_image_stores_attachment_and_passes_it_to_the_runner(
+    service, store,
+):
     svc = service
     svc.runner.scripts.append([
         {"type": "start", "turn_id": "turn-1"},
         {"type": "chunk", "content": "it is a red square"},
         {"type": "complete", "turn_id": "turn-1", "status": "completed"},
     ])
-
-    async def fake_describe(provider, image):
-        return "A red square."
-
-    monkeypatch.setattr(attachments_mod, "describe_image", fake_describe)
-    monkeypatch.setattr(threads_mod, "thread_llm_provider", lambda *_a: _provider())
-
     thread = svc.create_thread(title="t")
     await svc.send(thread["id"], "what is in this image?", images=[_image()])
     await asyncio.wait_for(svc._turn_tasks[thread["id"]], timeout=2)
@@ -233,59 +127,88 @@ async def test_thread_send_with_image_stores_attachment_and_prompts(service, sto
     assert "data:image" not in str(user_event["payload"])
     assert store.get_attachment(meta["id"])["data"] == PNG_BYTES
 
-    thread_id, written, paths = svc.runner.attachment_writes[0]
+    thread_id, attachments = svc.runner.prompt_attachments[-1]
     assert thread_id == thread["id"]
-    assert written == [meta]
-    path = paths[meta["id"]]
-    assert path == f"/home/user/.ankacloud/attachments/{meta['id']}-shot.png"
+    assert attachments == [meta]
 
     _thread, prompt = svc.runner.prompt_calls[-1]
-    assert prompt.startswith(f"[attached image 1/1: shot.png (image/png, {len(PNG_BYTES)} bytes)]")
-    assert f"path: {path}" in prompt
-    assert "description:\nA red square." in prompt
-    assert prompt.endswith("what is in this image?")
+    # No synthetic caption or note: the text is the user's message as typed;
+    # the image travels separately as a content block.
+    assert prompt == "what is in this image?"
 
 
-async def test_thread_send_with_image_notes_that_the_provider_is_missing(service, store, monkeypatch):
-    svc = service
-    svc.runner.scripts.append([
-        {"type": "start", "turn_id": "turn-1"},
-        {"type": "chunk", "content": "ok"},
-        {"type": "complete", "turn_id": "turn-1", "status": "completed"},
-    ])
-    thread = svc.create_thread(title="t")
-    await svc.send(thread["id"], "look", images=[_image()])
-    await asyncio.wait_for(svc._turn_tasks[thread["id"]], timeout=2)
-    _thread, prompt = svc.runner.prompt_calls[-1]
-    assert "description unavailable: the LLM provider has no API key" in prompt
-    assert prompt.endswith("look")
+async def test_runner_prompt_sends_image_blocks_to_ankaloop(config, store, monkeypatch):
+    sent: list[dict] = []
 
+    class FakeChunk:
+        metadata = {"type": "complete", "turn_id": "turn-1", "status": "completed"}
+        content = ""
 
-# -- sandbox delivery -------------------------------------------------------
+    class RecordingSession:
+        async def prompt_stream(self, text, images=None):
+            sent.append({"text": text, "images": images})
+            yield FakeChunk()
 
+    class FakeClient:
+        def __init__(self, *a, **k): ...
+        @classmethod
+        def remote(cls, *a, **k): return cls()
+        async def __aenter__(self): return self
+        async def __aexit__(self, *e): return False
+        async def get_session(self, session_id): return RecordingSession()
 
-async def test_runner_prepare_attachments_writes_bytes_into_the_sandbox(
-    config, store, monkeypatch,
-):
-    providers = FakeProviderService()
-    runner = AgentRunner(config, providers, store=store)
-    sandbox = providers.provider.sandbox
+    monkeypatch.setattr(runner_mod, "AnkaloopClient", FakeClient)
+    runner = AgentRunner(config, provider=None, store=store)
+    sandbox = type("Sandbox", (), {"traffic_headers": {}, "agent_url": "https://fake.example", "sandbox_id": "sbx-1"})()
 
     async def ready(thread):
         return sandbox, "key"
 
     monkeypatch.setattr(runner, "ensure_ready", ready)
-    store.create_thread(thread_id="t-att", title="att", origin="web")
+    thread = store.create_thread(thread_id="t-img", title="img", origin="web")
     att = store.create_attachment(
-        thread_id="t-att", name="shot.png", mime="image/png", data=PNG_BYTES,
+        thread_id="t-img", name="shot.png", mime="image/png", data=PNG_BYTES,
     )
 
-    paths = await runner.prepare_attachments(
-        store.get_thread("t-att"), [attachment_meta(att)]
-    )
-    path = f"/home/user/.ankacloud/attachments/{att['id']}-shot.png"
-    assert paths == {att["id"]: path}
-    assert sandbox.files[path] == PNG_BYTES
+    frames = [f async for f in runner.prompt(thread, "look", attachments=[attachment_meta(att)])]
+    assert frames and frames[-1]["type"] == "complete"
+    assert sent == [{
+        "text": "look",
+        "images": [{"type": "image", "data": PNG_B64, "mime_type": "image/png"}],
+    }]
+
+
+async def test_runner_prompt_without_attachments_does_not_pass_images(config, store, monkeypatch):
+    calls: list[tuple] = []
+
+    class RecordingSession:
+        async def prompt_stream(self, text, images=None):
+            calls.append((text, images))
+            class Chunk:
+                metadata = {"type": "complete"}
+                content = ""
+            yield Chunk()
+
+    class FakeClient:
+        def __init__(self, *a, **k): ...
+        @classmethod
+        def remote(cls, *a, **k): return cls()
+        async def __aenter__(self): return self
+        async def __aexit__(self, *e): return False
+        async def get_session(self, session_id): return RecordingSession()
+
+    monkeypatch.setattr(runner_mod, "AnkaloopClient", FakeClient)
+    runner = AgentRunner(config, provider=None, store=store)
+    sandbox = type("Sandbox", (), {"traffic_headers": {}, "agent_url": "https://fake.example", "sandbox_id": "sbx-1"})()
+
+    async def ready(thread):
+        return sandbox, "key"
+
+    monkeypatch.setattr(runner, "ensure_ready", ready)
+    thread = store.create_thread(thread_id="t-txt", title="txt", origin="web")
+
+    _ = [f async for f in runner.prompt(thread, "hi")]
+    assert calls == [("hi", None)]
 
 
 # -- web API ----------------------------------------------------------------

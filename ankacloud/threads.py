@@ -22,11 +22,7 @@ from ankaloop.client.exceptions import (
     TimeoutError as AnkaloopTimeoutError,
 )
 
-from .attachments import (
-    attachment_meta,
-    build_image_note,
-    thread_llm_provider,
-)
+from .attachments import attachment_meta
 from .config import Config
 from .events import EventBus
 from .runner import AgentRunner
@@ -577,26 +573,6 @@ class ThreadService:
             if title:
                 self.titles.schedule(thread_id)
 
-    async def _compose_image_prompt(self, thread: dict, text: str,
-                                    attachments: list[dict]) -> str:
-        """Turn attached images into sandbox files plus a prompt note.
-
-        The vision description comes from the thread's own provider; the files
-        are written into the sandbox so the agent can process them with tools.
-        """
-        images = []
-        for attachment in attachments:
-            full = self.store.get_attachment(attachment["id"])
-            if full is None:
-                continue
-            images.append({**attachment_meta(full), "data": full["data"]})
-        if not images:
-            return text
-        paths = await self.runner.prepare_attachments(thread, attachments)
-        provider = thread_llm_provider(self.store, self.config, thread)
-        note = await build_image_note(images, provider=provider, paths=paths)
-        return f"{note}\n\n{text}" if text else note
-
     async def _run_turn_inner(self, thread_id: str, text: str, *,
                               attachments: list[dict] | None = None) -> None:
         lock = self._lock_for(thread_id)
@@ -610,8 +586,10 @@ class ThreadService:
             speed = _SpeedTracker()
             try:
                 if attachments:
-                    text = await self._compose_image_prompt(thread, text, attachments)
-                frames = _iter_frames(self.runner.prompt(thread, text), self.config.turn_stall_seconds)
+                    prompt = self.runner.prompt(thread, text, attachments=attachments)
+                else:
+                    prompt = self.runner.prompt(thread, text)
+                frames = _iter_frames(prompt, self.config.turn_stall_seconds)
                 async for frame in frames:
                     speed.on_frame(frame)
                     ftype = frame.get("type", "chunk")

@@ -425,12 +425,15 @@ class Config:
         if effort:
             lines.append(f"reasoning_effort = {json.dumps(effort)}")
         limits = [(k, p[k]) for k in ("context_window", "output_limit") if p.get(k)]
-        if limits:
+        supports_images = p.get("supports_images")
+        if limits or supports_images is not None:
             # No provider_id: it is a models.dev provider ID, not the model.
             # model_id must equal model, or ankaloop silently drops the whole
             # model_config.
             lines += ["", f"[chat.providers.{name}.model_config]", f"model_id = {model}"]
             lines += [f"{key} = {value}" for key, value in limits]
+            if supports_images is not None:
+                lines.append(f"supports_images = {'true' if supports_images else 'false'}")
         lines.append("")
         if thread_id and self.effective_memory_token and (self.memory_public_url or memory_base_url):
             lines += [

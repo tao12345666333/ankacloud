@@ -26,6 +26,7 @@ not publish into this event stream.
 """
 
 import asyncio
+import base64
 import logging
 import uuid
 from collections.abc import Callable, Coroutine
@@ -53,7 +54,7 @@ from ankaloop.telegram.scheduler import (
     TelegramScheduleStore,
 )
 
-from ..attachments import attachment_meta, build_image_note, home_llm_provider
+from ..attachments import attachment_meta
 from ..config import Config
 from ..events import EventBus
 from ..mcp import McpService
@@ -219,10 +220,14 @@ class HomeAgent(Agent):
         # model resolution (heuristics) cannot be trusted: carry the
         # provider's explicit limits over, like the sandbox config.toml
         # render does.
-        if provider.get("context_window") or provider.get("output_limit"):
-            chat.model_config = ModelConfig(model_id=provider["model"],
-                                            context_window=provider.get("context_window"),
-                                            output_limit=provider.get("output_limit"))
+        if (provider.get("context_window") or provider.get("output_limit")
+                or provider.get("supports_images") is not None):
+            chat.model_config = ModelConfig(
+                model_id=provider["model"],
+                context_window=provider.get("context_window"),
+                output_limit=provider.get("output_limit"),
+                supports_images=provider.get("supports_images"),
+            )
         chat.api_key_command = None
         chat.reasoning_effort = reasoning_effort_of(provider, c.llm_reasoning_effort)
         # No MCP through ankaloop's own config: the home agent's remote MCP
@@ -621,24 +626,21 @@ class HomeAgentService:
         finally:
             self._user_turns -= 1
 
-    async def _compose_image_prompt(self, text: str, attachments: list[dict]) -> str:
-        """Describe attached images for the text-only home agent.
-
-        The home agent runs in-process with no sandbox (and its read_file is
-        limited to profile files), so the description is the only way an image
-        reaches its model.
-        """
-        images = []
+    def _attachment_images(self, attachments: list[dict] | None) -> list[dict[str, str]]:
+        """Turn stored attachments into ankaloop image input blocks."""
+        if not attachments or self.store is None:
+            return []
+        images: list[dict[str, str]] = []
         for attachment in attachments:
             full = self.store.get_attachment(attachment["id"])
             if full is None:
                 continue
-            images.append({**attachment_meta(full), "data": full["data"]})
-        if not images:
-            return text
-        provider = home_llm_provider(self.store, self.config)
-        note = await build_image_note(images, provider=provider)
-        return f"{note}\n\n{text}" if text else note
+            images.append({
+                "type": "image",
+                "data": base64.b64encode(full["data"]).decode("ascii"),
+                "mime_type": full["mime"],
+            })
+        return images
 
     async def _locked_turn(self, text: str, kind: str, epoch: int | None = None,
                            heartbeat: bool = False,
@@ -720,9 +722,16 @@ class HomeAgentService:
 
                 agent.add_event_callback(on_steer_event)
             try:
-                if attachments:
-                    text = await self._compose_image_prompt(text, attachments)
-                reply = await agent.run(text, work_dir=self.config_dir, stream=interactive, show_progress=False)
+                images = self._attachment_images(attachments)
+                if images:
+                    reply = await agent.run(
+                        text, work_dir=self.config_dir, stream=interactive, show_progress=False,
+                        images=images,
+                    )
+                else:
+                    reply = await agent.run(
+                        text, work_dir=self.config_dir, stream=interactive, show_progress=False
+                    )
                 if interactive and self._steer_followup:
                     # Late steers become a runtime follow-up. Keep the public
                     # Home turn active until that answer reaches its own end.

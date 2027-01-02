@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS provider_models (
     context_window INTEGER,                  -- NULL = sandbox config default
     output_limit   INTEGER,
     reasoning_effort TEXT,                   -- NULL = ANKA_REASONING_EFFORT / ankaloop default
+    supports_images INTEGER,                 -- NULL = models.dev/default; 1 = vision; 0 = text-only
     is_default     INTEGER NOT NULL DEFAULT 0,
     created_at     REAL NOT NULL,
     UNIQUE(provider_id, model)
@@ -213,6 +214,9 @@ class Store:
                 "ALTER TABLE projects ADD COLUMN default_provider_id TEXT REFERENCES providers(id)"
             )
         self._migrate_provider_models()
+        model_cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(provider_models)")}
+        if model_cols and "supports_images" not in model_cols:
+            self._conn.execute("ALTER TABLE provider_models ADD COLUMN supports_images INTEGER")
         cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(threads)")}
         for name in ("sandbox_provider_id", "agent_url"):
             if name not in cols:
@@ -751,21 +755,24 @@ class Store:
         default_id = None
         for m in models:
             mid = m.get("id")
+            supports_images = m.get("supports_images")
+            supports_images_db = None if supports_images is None else (1 if supports_images else 0)
             if mid and mid in existing:
                 self._conn.execute(
                     "UPDATE provider_models SET model = ?, context_window = ?,"
-                    " output_limit = ?, reasoning_effort = ? WHERE id = ? AND provider_id = ?",
+                    " output_limit = ?, reasoning_effort = ?, supports_images = ?"
+                    " WHERE id = ? AND provider_id = ?",
                     (m["model"], m.get("context_window"), m.get("output_limit"),
-                     m.get("reasoning_effort"), mid, provider_id),
+                     m.get("reasoning_effort"), supports_images_db, mid, provider_id),
                 )
             else:
                 mid = "pvm-" + uuid.uuid4().hex[:12]
                 self._conn.execute(
                     "INSERT INTO provider_models(id, provider_id, model, context_window,"
-                    " output_limit, reasoning_effort, is_default, created_at)"
-                    " VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
+                    " output_limit, reasoning_effort, supports_images, is_default, created_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)",
                     (mid, provider_id, m["model"], m.get("context_window"),
-                     m.get("output_limit"), m.get("reasoning_effort"), ts),
+                     m.get("output_limit"), m.get("reasoning_effort"), supports_images_db, ts),
                 )
             if m.get("is_default") and default_id is None:
                 default_id = mid
@@ -798,8 +805,8 @@ class Store:
             ).fetchone()
             if m is None:
                 return None
-            model = dict(m)
-            model["is_default"] = bool(model["is_default"])
+            model = self._model_row(m)
+            assert model is not None
             row = self._conn.execute(
                 "SELECT * FROM providers WHERE id = ?", (model["provider_id"],)
             ).fetchone()
@@ -842,6 +849,8 @@ class Store:
             return None
         d = dict(row)
         d["is_default"] = bool(d["is_default"])
+        if "supports_images" in d:
+            d["supports_images"] = None if d["supports_images"] is None else bool(d["supports_images"])
         return d
 
     def update_provider(self, provider_id: str, *, models: list[dict] | None = None,

@@ -59,7 +59,8 @@ def merge_model(provider: dict, model: dict | None) -> dict:
     if model is None:
         return provider
     return {**provider, "model": model["model"], "context_window": model["context_window"],
-            "output_limit": model["output_limit"], "reasoning_effort": model["reasoning_effort"]}
+            "output_limit": model["output_limit"], "reasoning_effort": model["reasoning_effort"],
+            "supports_images": model.get("supports_images")}
 
 
 def merge_default_model(provider: dict) -> dict:
@@ -170,11 +171,15 @@ class ProviderService:
         model = (entry.get("model") or "").strip()
         if not model:
             raise ProviderError(400, "model is required")
+        supports_images = entry.get("supports_images")
+        if supports_images is not None and not isinstance(supports_images, bool):
+            raise ProviderError(400, "supports_images must be a boolean")
         out = {
             "model": model,
             "context_window": _limit(entry, "context_window"),
             "output_limit": _limit(entry, "output_limit"),
             "reasoning_effort": _effort(entry),
+            "supports_images": supports_images,
             "is_default": bool(entry.get("is_default")),
         }
         if entry.get("id"):

@@ -930,21 +930,17 @@ async def test_home_agent_survives_an_unreachable_mcp_server(app, llm, monkeypat
     assert not [name for name in llm.calls[0]["tools"] if name.startswith("home_mcp__")]
 
 
-async def test_home_send_with_image_describes_it_for_the_agent(app, llm, monkeypatch):
-    """The in-process home agent gets the vision description in its prompt."""
+async def test_home_send_with_image_sends_blocks_to_the_agent(app, llm):
+    """The in-process home agent gets the image as a multimodal content block."""
     import base64
 
-    import ankacloud.attachments as attachments_mod
+    import ankaloop.content as content_mod
     from ankacloud.attachments import DecodedImage
 
     png = base64.b64decode(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
     )
-
-    async def fake_describe(provider, image):
-        return "A red square."
-
-    monkeypatch.setattr(attachments_mod, "describe_image", fake_describe)
+    b64 = base64.b64encode(png).decode()
     llm.script[:] = [LLMResponse(content="It is red.")]
 
     await app.state.home.send(
@@ -960,6 +956,11 @@ async def test_home_send_with_image_describes_it_for_the_agent(app, llm, monkeyp
     assert meta["name"] == "shot.png"
     assert app.state.store.get_attachment(meta["id"])["data"] == png
 
-    prompt = llm.calls[0]["messages"][-1]["content"]
-    assert "description:\nA red square." in prompt
-    assert prompt.endswith("what color?")
+    user_prompt = next(m for m in llm.calls[0]["messages"] if m.get("role") == "user")
+    assert user_prompt["content"] == [
+        {"type": "text", "text": "what color?"},
+        {"type": "image", "data": b64, "mime_type": "image/png"},
+    ]
+    assert content_mod.content_images(user_prompt["content"]) == [
+        {"type": "image", "data": b64, "mime_type": "image/png"}
+    ]

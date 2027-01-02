@@ -3003,6 +3003,10 @@ function openProviderEditor(pane, v) {
       ctx: h("input", { class: "input num", type: "number", min: "1", placeholder: "context", value: m.context_window || "" }),
       out: h("input", { class: "input num", type: "number", min: "1", placeholder: "max out", value: m.output_limit || "" }),
       effort: h("select", { class: "input" }, EFFORTS.map(([value, label]) => h("option", { value, text: label, selected: (m.reasoning_effort || "") === value }))),
+      vision: h("select", { class: "input", title: "Image input capability" },
+        [["", "images: auto"], ["1", "images: yes"], ["0", "images: no"]].map(([value, label]) =>
+          h("option", { value, text: label,
+                        selected: (m.supports_images === true ? "1" : m.supports_images === false ? "0" : "") === value }))),
     };
     const rm = h("button", { class: "btn btn-ghost btn-sm", type: "button", title: "Remove model", html: icon("trash") });
     rm.onclick = () => {
@@ -3010,7 +3014,7 @@ function openProviderEditor(pane, v) {
       if (i >= 0) modelRows.splice(i, 1);
       row.el.remove();
     };
-    row.el = h("div", { class: "model-row" }, row.radio, row.model, row.ctx, row.out, row.effort, rm);
+    row.el = h("div", { class: "model-row" }, row.radio, row.model, row.ctx, row.out, row.effort, row.vision, rm);
     modelRows.push(row);
     rows.appendChild(row.el);
     return row;
@@ -3084,6 +3088,7 @@ function openProviderEditor(pane, v) {
       context_window: r.ctx.value ? Number(r.ctx.value) : null,
       output_limit: r.out.value ? Number(r.out.value) : null,
       reasoning_effort: r.effort.value || null,
+      supports_images: r.vision.value === "" ? null : r.vision.value === "1",
       is_default: r.radio.checked,
     }));
     const body = {

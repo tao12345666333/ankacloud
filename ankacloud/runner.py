@@ -13,6 +13,7 @@ Facts this relies on (ankaloop 0.16):
 """
 
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -21,7 +22,6 @@ import shlex
 import httpx
 from ankaloop.client import AnkaloopClient, SessionNotFoundError
 
-from .attachments import SANDBOX_ATTACHMENT_DIR, sanitize_filename
 from .config import Config
 from .github.channel import secrets_channel
 from .github.credentials import GitHubAuthRequired
@@ -833,30 +833,28 @@ class AgentRunner:
             return mounted, []
         return mounted, [n for n in bound if n not in set(mounted)]
 
-    async def prepare_attachments(self, thread: dict, attachments: list[dict]) -> dict[str, str]:
-        """Write a message's attached images into the sandbox before prompting.
+    def attachment_images(self, attachments: list[dict] | None) -> list[dict[str, str]]:
+        """Turn stored attachments into ankaloop image input blocks.
 
-        Returns attachment id -> absolute path. Files live in their own
-        directory (never inside a repo checkout) and are prefixed with the
-        attachment id, so two files named screenshot.png never collide.
+        The bytes travel inline as base64 content blocks; ankaloop's model
+        capability gate decides whether the target model receives the image or
+        a text placeholder.
         """
-        if not attachments:
-            return {}
-        if self.store is None:
-            raise RuntimeError("attachments require a store")
-        sandbox, _api_key = await self.ensure_ready(thread)
-        paths: dict[str, str] = {}
+        if not attachments or self.store is None:
+            return []
+        images: list[dict[str, str]] = []
         for attachment in attachments:
             full = self.store.get_attachment(attachment["id"])
             if full is None:
                 continue
-            name = sanitize_filename(attachment.get("name") or full["name"], full["mime"])
-            path = f"{SANDBOX_ATTACHMENT_DIR}/{full['id']}-{name}"
-            await sandbox.files_write(path, full["data"])
-            paths[full["id"]] = path
-        return paths
+            images.append({
+                "type": "image",
+                "data": base64.b64encode(full["data"]).decode("ascii"),
+                "mime_type": full["mime"],
+            })
+        return images
 
-    async def prompt(self, thread: dict, text: str):
+    async def prompt(self, thread: dict, text: str, *, attachments: list[dict] | None = None):
         """Run one turn; yields raw NDJSON frames as dicts."""
         sandbox, api_key = await self.ensure_ready(thread)
         live, missing = self._live_skills(thread)
@@ -868,11 +866,13 @@ class AgentRunner:
                                              f"not applied: {', '.join(missing)}",
                                     event_type="thread.skills")
         text = with_thread_skills(text, live)
+        images = self.attachment_images(attachments)
         headers = _agent_headers(sandbox, api_key)
         session_id = thread["id"]
         async with AnkaloopClient.remote(sandbox.agent_url, api_key=api_key, headers=headers, stream_timeout=STREAM_TIMEOUT) as client:
             session = await client.get_session(session_id)
-            async for chunk in session.prompt_stream(text):
+            stream = session.prompt_stream(text, images=images) if images else session.prompt_stream(text)
+            async for chunk in stream:
                 frame = dict(chunk.metadata or {})
                 if chunk.content and "content" not in frame:
                     frame["content"] = chunk.content

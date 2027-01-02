@@ -272,3 +272,16 @@ def test_deploy_env_example_covers_every_config_variable():
     documented = set(re.findall(r"^([A-Z_]+)=", template, flags=re.M))
 
     assert used - documented == set(), "add these to deploy/env.example"
+
+
+def test_supports_images_renders_model_config_without_limits(config):
+    provider = {"api_type": "openai", "base_url": "", "model": "vision-model",
+                "api_key": "k", "context_window": None, "output_limit": None,
+                "reasoning_effort": "", "supports_images": True}
+    chat = _decode_chat(tomllib.loads(config.render_sandbox_config_toml(None, provider))["chat"])
+    assert chat.model_config.model_id == "vision-model"
+    assert chat.model_config.supports_images is True
+
+    provider["supports_images"] = False
+    chat = _decode_chat(tomllib.loads(config.render_sandbox_config_toml(None, provider))["chat"])
+    assert chat.model_config.supports_images is False
