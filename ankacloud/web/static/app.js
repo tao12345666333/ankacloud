@@ -1136,6 +1136,10 @@ function nearBottom(el) { return el.scrollHeight - el.scrollTop - el.clientHeigh
    does a fresh message ease in. */
 function scrollToBottom(force, instant) {
   const el = $("msgs");
+  // Replaying older history prepends turns above the reader: following the
+  // bottom here would yank the view to the end of the thread and undo the
+  // position loadEarlier is restoring.
+  if (state.replayBefore) return;
   // A page that is not laid out (background tab, hidden view) reports no
   // height to scroll: try again once it is on screen.
   if (!el.clientHeight) return;
@@ -1303,8 +1307,16 @@ async function selectThread(id) {
       state.toolGroup = saved.toolGroup;
       state.replayBefore = null;
     }
-    if (anchor) msgs.scrollTop = scrollTop + (anchor.offsetTop - anchorTop);
+    // Update the button first: removing it above the anchor moves the anchor
+    // up, so the restored position has to be measured after the DOM settles.
     updateEarlierButton();
+    if (anchor) {
+      // A jump, not a CSS smooth scroll: the reader stays where they were.
+      const prev = msgs.style.scrollBehavior;
+      msgs.style.scrollBehavior = "auto";
+      msgs.scrollTop = scrollTop + (anchor.offsetTop - anchorTop);
+      msgs.style.scrollBehavior = prev || "";
+    }
   }
   function updateEarlierButton() {
     if (earlierCount <= 0 || !oldestSeq) {
