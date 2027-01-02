@@ -684,18 +684,21 @@ def test_web_home_reset_endpoint(app, llm):
                 break
             time.sleep(0.05)
         assert events and events[-1]["type"] == "assistant.message"
+        assert client.get("/api/threads/home").json()["reset_seq"] == 0
 
         assert client.post("/api/threads/t-nope/reset").status_code == 404  # only home resets
         assert client.post("/api/threads/home/reset").status_code == 200
         events = client.get("/api/threads/home/events").json()["events"]
         assert events[-1]["type"] == "home.reset"
         after_first_reset = events[-1]["seq"]
+        assert client.get("/api/threads/home").json()["reset_seq"] == after_first_reset
 
         # typing /clear into the composer resets too, without a user bubble
         assert client.post("/api/threads/home/messages", json={"content": "/clear"}).status_code == 200
         events = client.get("/api/threads/home/events").json()["events"]
         tail = [e["type"] for e in events if e["seq"] > after_first_reset]
         assert tail == ["home.reset"]
+        assert client.get("/api/threads/home").json()["reset_seq"] == events[-1]["seq"]
 
 
 async def test_home_agent_uses_global_default_provider(app, llm):

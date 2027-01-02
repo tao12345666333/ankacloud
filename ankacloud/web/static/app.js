@@ -1222,8 +1222,12 @@ async function selectThread(id) {
   // flight. Paging continues until a short page: the API caps a page at
   // `limit` events, and the client cannot tell "the store ran out" from "the
   // page was full".
+  // A Home session starts over on /clear: events before its latest
+  // home.reset are not shown, so load only from there instead of paging
+  // through every earlier session.
+  const baseSeq = id === HOME_ID ? (Number(t.reset_seq) || 0) : 0;
   const data = { events: [] };
-  let after = 0;
+  let after = baseSeq;
   for (;;) {
     let page;
     try {
@@ -1287,7 +1291,7 @@ async function selectThread(id) {
   // the last events unloaded — then ask from the highest seq there is.
   const last = data.events[data.events.length - 1];
   const more = data.events.length > 0 && data.events.length % 1000 === 0;
-  const streamFrom = last ? (more ? Number.MAX_SAFE_INTEGER : last.seq) : 0;
+  const streamFrom = last ? (more ? Number.MAX_SAFE_INTEGER : last.seq) : baseSeq;
   // EventSource cannot set an Authorization header, so the token rides in the
   // query string (web_auth accepts ?t= on every guarded path, the same escape
   // hatch portal links use).
