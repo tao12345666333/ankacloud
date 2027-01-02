@@ -478,6 +478,59 @@ class Store:
             for r in rows
         ]
 
+    def history_window(self, thread_id: str, *, turns: int = 40,
+                       after_seq: int = 0, before_seq: int | None = None,
+                       types: Iterable[str] | None = None) -> tuple[list[dict], int]:
+        """Events in the latest ``turns`` user turns, plus how many earlier
+        user messages precede that window.
+
+        ``after_seq`` is an exclusive floor (the home reset sequence) and
+        ``before_seq`` an optional exclusive upper bound for paging back
+        through older turns. User-message counting ignores ``types`` so a
+        filtered history still knows where its turn boundaries are.
+        """
+        turns = max(1, min(int(turns), 200))
+        with self._lock:
+            sql = ("SELECT seq FROM events WHERE thread_id = ? AND type = 'user.message'"
+                   " AND seq > ?")
+            params: list = [thread_id, after_seq]
+            if before_seq is not None:
+                sql += " AND seq < ?"
+                params.append(before_seq)
+            sql += " ORDER BY seq DESC LIMIT ?"
+            starts = [r["seq"] for r in self._conn.execute(sql, (*params, turns)).fetchall()]
+            if len(starts) == turns:
+                first_seq = starts[-1]
+                earlier = self._conn.execute(
+                    "SELECT COUNT(*) FROM events WHERE thread_id = ? AND type = 'user.message'"
+                    " AND seq > ? AND seq < ?",
+                    (thread_id, after_seq, first_seq),
+                ).fetchone()[0]
+            else:
+                first_seq = after_seq + 1
+                earlier = 0
+            ev_sql = "SELECT * FROM events WHERE thread_id = ? AND seq >= ?"
+            ev_params: list = [thread_id, first_seq]
+            if before_seq is not None:
+                ev_sql += " AND seq < ?"
+                ev_params.append(before_seq)
+            type_list = list(types) if types is not None else None
+            if type_list is not None:
+                ev_sql += f" AND type IN ({', '.join('?' * len(type_list))})"
+                ev_params.extend(type_list)
+            rows = self._conn.execute(ev_sql + " ORDER BY seq", ev_params).fetchall()
+        events = [
+            {
+                "seq": r["seq"],
+                "turn_id": r["turn_id"],
+                "type": r["type"],
+                "payload": json.loads(r["payload_json"]),
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
+        return events, int(earlier)
+
     def latest_event(self, thread_id: str, type: str | None = None) -> dict | None:
         """Most recent event of a thread (optionally of one type), if any."""
         sql = "SELECT * FROM events WHERE thread_id = ?"

@@ -15,9 +15,9 @@ const PAGE_SIZE = 50;
 const HOME_ID = "home";
 // The home session's display name. The id, routes and API keep "home".
 const HOME_NAME = "Anka";
-// Thread history is replayed from a window of recent events; "Show earlier"
-// prepends the rest, so opening a long thread does not render thousands of
-// nodes before the first paint.
+// Thread history loads a window of recent turns; "Show earlier" lazy-loads
+// older turns, so opening a long thread does not render thousands of nodes
+// before the first paint.
 const HISTORY_TURNS = 40;
 
 const state = {
@@ -1214,84 +1214,123 @@ async function selectThread(id) {
   state.currentThread = t;
   renderThreadHeader(t);
 
-  // Every event is one SQLite row and every streamed chunk is an event, so a
-  // long thread is mostly chunks. Chunks only exist to stream an answer that
-  // assistant.message then states in full, so history asks for the rendered
-  // types only: a 60-turn thread is a few hundred KB instead of several MB
-  // over the phone. The live stream still carries chunks for the turn in
-  // flight. Paging continues until a short page: the API caps a page at
-  // `limit` events, and the client cannot tell "the store ran out" from "the
-  // page was full".
-  // A Home session starts over on /clear: events before its latest
-  // home.reset are not shown, so load only from there instead of paging
-  // through every earlier session.
+  // History loads the newest HISTORY_TURNS turns, not every stored event:
+  // "Show earlier messages" asks for the previous batch. Chunks are live-only
+  // and dropped from history; a Home session starts over on /clear, so the
+  // floor is its latest home.reset sequence and older sessions stay unloaded.
   const baseSeq = id === HOME_ID ? (Number(t.reset_seq) || 0) : 0;
-  const data = { events: [] };
-  let after = baseSeq;
-  for (;;) {
-    let page;
-    try {
-      page = await api(`/api/threads/${id}/events?after_seq=${after}&limit=1000&types=${HISTORY_TYPES.join(",")}`);
-    } catch (e) {
-      // One failed page must not strand the view on "Loading…": show what we
-      // have and keep the live stream connected.
-      if (!data.events.length) {
-        msgs.innerHTML = "";
-        msgs.appendChild(h("div", { class: "empty-state", html: `<h3>Could not load history</h3><p>${escapeHtml(e.message)}</p>` }));
-        return;
-      }
-      toast(`History incomplete: ${e.message}`, "error");
-      break;
+  const historyUrl = (params) => {
+    const q = new URLSearchParams({
+      turns: String(HISTORY_TURNS),
+      after_seq: String(baseSeq),
+      types: HISTORY_TYPES.join(","),
+      ...params,
+    });
+    return `/api/threads/${id}/history?${q}`;
+  };
+  // A home.reset event starts a fresh session: replay from the last one.
+  // Usually baseSeq already excludes older sessions, but a reset racing this
+  // load still has to reset the replay point.
+  const shownEvents = (events) => {
+    let from = 0;
+    for (let i = events.length - 1; i >= 0; i--) {
+      if (events[i].type === "home.reset") { from = i; break; }
     }
-    const pageEvents = page.events || [];
-    data.events = data.events.concat(pageEvents);
-    if (pageEvents.length < 1000) break;
-    after = pageEvents[pageEvents.length - 1].seq;
+    return events.slice(from).filter((ev) => TURN_TYPES.includes(ev.type));
+  };
+
+  let page;
+  try {
+    page = await api(historyUrl({}));
+  } catch (e) {
+    // One failed request must not strand the view on "Loading…".
+    if (state.currentId !== id) return;
+    msgs.innerHTML = "";
+    msgs.appendChild(h("div", { class: "empty-state", html: `<h3>Could not load history</h3><p>${escapeHtml(e.message)}</p>` }));
+    return;
   }
   if (state.currentId !== id) return;  // user switched while loading
 
+  const loaded = page.events || [];
+  let earlierCount = Number(page.earlier_messages) || 0;
+  let oldestSeq = loaded.length ? loaded[0].seq : null;
+
   msgs.innerHTML = "";
-  // A home.reset event starts a fresh session: replay from the last one.
-  let from = 0;
-  for (let i = data.events.length - 1; i >= 0; i--) {
-    if (data.events[i].type === "home.reset") { from = i; break; }
-  }
-  const shown = data.events.slice(from).filter((ev) => TURN_TYPES.includes(ev.type));
-  // Rendering the whole thread at once blocks the main thread on a phone;
-  // show a window of recent turns and let "Show earlier" prepend the rest.
-  const starts = shown.flatMap((ev, i) => ev.type === "user.message" ? [i] : []);
-  const start = starts.length > HISTORY_TURNS ? starts[starts.length - HISTORY_TURNS] : 0;
-  state.rendered = new Set(shown.slice(start).map(eventKey).filter(Boolean));
-  for (const ev of shown.slice(start)) applyEvent(ev, { replay: true });
+  const shown = shownEvents(loaded);
+  state.rendered = new Set(shown.map(eventKey).filter(Boolean));
+  for (const ev of shown) applyEvent(ev, { replay: true });
   if (!shown.length) renderThreadEmpty(t);
-  if (start > 0) {
-    const earlier = h("button", { class: "btn btn-ghost btn-sm load-earlier", type: "button",
-      text: `Show ${starts.length - HISTORY_TURNS} earlier messages` });
-    earlier.onclick = () => {
-      earlier.remove();
-      // Earlier events are older than everything applied so far, and replay
-      // skips events at or below lastSeq, so the window has to start over.
-      // The button is gone by now; earlier turns go above the first one.
-      const seen = state.lastSeq;
-      state.lastSeq = 0;
-      state.replayBefore = msgs.firstElementChild;
-      try { for (const ev of shown.slice(0, start)) applyEvent(ev, { replay: true }); }
-      finally { state.lastSeq = seen; state.replayBefore = null; }
-      // Keep the reader where they were: scroll by the height added above.
-      if (anchor) msgs.scrollTop += anchor.offsetTop - before;
-    };
-    msgs.prepend(earlier);
+
+  let earlierBtn = null;
+  let loadingEarlier = false;
+  async function loadEarlier() {
+    if (loadingEarlier || !oldestSeq) return;
+    loadingEarlier = true;
+    updateEarlierButton();
+    let older;
+    try {
+      older = await api(historyUrl({ before_seq: String(oldestSeq) }));
+    } catch (e) {
+      if (state.currentId !== id) return;
+      loadingEarlier = false;
+      updateEarlierButton();
+      toast(`Could not load earlier history: ${e.message}`, "error");
+      return;
+    }
+    if (state.currentId !== id) return;
+    loadingEarlier = false;
+    const olderLoaded = older.events || [];
+    earlierCount = Number(older.earlier_messages) || 0;
+    if (olderLoaded.length) oldestSeq = olderLoaded[0].seq;
+    const olderShown = shownEvents(olderLoaded);
+    for (const ev of olderShown) {
+      const key = eventKey(ev);
+      if (key) state.rendered.add(key);
+    }
+    // Keep the reader where they were: remember the first visible turn and
+    // its offset, prepend the older turns, then restore the scroll position.
+    const anchor = msgs.querySelector(":scope > .turn");
+    const anchorTop = anchor ? anchor.offsetTop : 0;
+    const scrollTop = msgs.scrollTop;
+    const saved = { lastSeq: state.lastSeq, turn: state.turn, lastBubble: state.lastBubble, toolGroup: state.toolGroup };
+    state.lastSeq = 0;
+    state.replayBefore = anchor;
+    try { for (const ev of olderShown) applyEvent(ev, { replay: true }); }
+    finally {
+      state.lastSeq = saved.lastSeq;
+      state.turn = saved.turn;
+      state.lastBubble = saved.lastBubble;
+      state.toolGroup = saved.toolGroup;
+      state.replayBefore = null;
+    }
+    if (anchor) msgs.scrollTop = scrollTop + (anchor.offsetTop - anchorTop);
+    updateEarlierButton();
   }
+  function updateEarlierButton() {
+    if (earlierCount <= 0 || !oldestSeq) {
+      earlierBtn?.remove();
+      earlierBtn = null;
+      return;
+    }
+    if (!earlierBtn) {
+      earlierBtn = h("button", { class: "btn btn-ghost btn-sm load-earlier", type: "button" });
+      earlierBtn.onclick = loadEarlier;
+    }
+    earlierBtn.disabled = loadingEarlier;
+    earlierBtn.textContent = loadingEarlier ? "Loading earlier…" : `Show ${earlierCount} earlier messages`;
+    msgs.prepend(earlierBtn);
+  }
+  updateEarlierButton();
+
   scrollToBottom(true, true);
   const row = id === HOME_ID ? state.home : state.threads.find((x) => x.id === id);
   setRunning((t.agent_state || (row && row.agent_state)) === "running");
 
   // The stream replays its own backlog from after_seq, so it must not repeat
-  // history: start after the last event loaded. Only a full final page leaves
-  // the last events unloaded — then ask from the highest seq there is.
-  const last = data.events[data.events.length - 1];
-  const more = data.events.length > 0 && data.events.length % 1000 === 0;
-  const streamFrom = last ? (more ? Number.MAX_SAFE_INTEGER : last.seq) : baseSeq;
+  // history: start after the last event loaded. With no events in the window
+  // the floor is the safe start (for Home that also skips earlier sessions).
+  const last = loaded[loaded.length - 1];
+  const streamFrom = last ? last.seq : baseSeq;
   // EventSource cannot set an Authorization header, so the token rides in the
   // query string (web_auth accepts ?t= on every guarded path, the same escape
   // hatch portal links use).

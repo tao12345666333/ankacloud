@@ -655,6 +655,19 @@ def create_web_router(threads: ThreadService, projects: ProjectService, *,
         return {"events": threads.store.get_events(thread_id, after_seq=after_seq,
                                                    limit=limit, types=only)}
 
+    @router.get("/api/threads/{thread_id}/history")
+    async def history(thread_id: str, turns: int = 40, after_seq: int = 0,
+                      before_seq: int | None = None, types: str | None = None) -> dict:
+        """History for the latest ``turns`` user turns, plus the count of
+        earlier user messages the client can lazy-load."""
+        _session_or_404(thread_id)
+        only = [t for t in (types or "").split(",") if t] or None
+        events, earlier = threads.store.history_window(
+            thread_id, turns=turns, after_seq=after_seq,
+            before_seq=before_seq, types=only,
+        )
+        return {"events": events, "earlier_messages": earlier}
+
     @router.get("/api/threads/{thread_id}/stream")
     async def stream(thread_id: str, request: Request, after_seq: int = 0, types: str | None = None):
         _session_or_404(thread_id)
