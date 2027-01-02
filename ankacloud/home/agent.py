@@ -532,6 +532,7 @@ class HomeAgentService:
         """Thread-shaped view of the Home session for the web API."""
         first = self.store.get_events(HOME_SESSION_ID, limit=1)
         last = self.store.latest_event(HOME_SESSION_ID)
+        reset = self.store.latest_event(HOME_SESSION_ID, "home.reset")
         created = first[0]["created_at"] if first else None
         return {
             "id": HOME_SESSION_ID, "title": HOME_AGENT_NAME, "origin": "home", "template": None,
@@ -543,6 +544,9 @@ class HomeAgentService:
             "current_turn_id": self.current_turn_id,
             "created_at": created or now(), "last_active_at": last["created_at"] if last else created or now(),
             "archived_at": None,
+            # Events before the latest reset are not shown; the Web UI starts
+            # loading history after it instead of paging from the first event.
+            "reset_seq": reset["seq"] if reset else 0,
         }
 
     # -- turns ---------------------------------------------------------------
