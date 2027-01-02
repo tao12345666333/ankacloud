@@ -125,6 +125,50 @@ def test_web_api_and_auth(tmp_path, monkeypatch):
     reset_memory_manager()
 
 
+def test_history_endpoint_pages_by_turns(tmp_path, monkeypatch):
+    """History loads the newest turns and counts the rest for lazy loading."""
+    client, reset = _client(tmp_path, monkeypatch)
+    try:
+        tid = client.post("/api/threads", json={"title": "long thread"}).json()["id"]
+        store = client.app.state.store
+        for i in range(45):
+            for kind, content in (("user.message", f"u{i}"), ("reasoning", f"r{i}"),
+                                  ("assistant.message", f"a{i}")):
+                store.append_event(thread_id=tid, turn_id=f"turn-{i}", type=kind,
+                                   payload={"content": content})
+        params = {"turns": 40, "types": "user.message,assistant.message"}
+
+        body = client.get(f"/api/threads/{tid}/history", params=params).json()
+        events = body["events"]
+        assert body["earlier_messages"] == 5
+        assert events[0]["type"] == "user.message" and events[0]["payload"]["content"] == "u5"
+        assert [e["payload"]["content"] for e in events] == [
+            x for i in range(5, 45) for x in (f"u{i}", f"a{i}")
+        ]
+
+        # Before the window starts is the previous batch; nothing remains then.
+        body = client.get(f"/api/threads/{tid}/history",
+                          params={**params, "before_seq": events[0]["seq"]}).json()
+        older = body["events"]
+        assert body["earlier_messages"] == 0
+        assert [e["payload"]["content"] for e in older] == [
+            x for i in range(0, 5) for x in (f"u{i}", f"a{i}")
+        ]
+
+        # after_seq is an exclusive floor (the home reset boundary): turns at
+        # or before it are not counted or returned.
+        end_of_fourth = next(e["seq"] for e in older if e["payload"]["content"] == "a4")
+        body = client.get(f"/api/threads/{tid}/history",
+                          params={**params, "after_seq": end_of_fourth}).json()
+        assert body["earlier_messages"] == 0
+        assert all(e["seq"] > end_of_fourth for e in body["events"])
+        assert [e["payload"]["content"] for e in body["events"]] == [
+            x for i in range(5, 45) for x in (f"u{i}", f"a{i}")
+        ]
+    finally:
+        reset()
+
+
 def test_live_stream_accepts_query_token(tmp_path, monkeypatch):
     """The UI's EventSource cannot send an Authorization header.
 
