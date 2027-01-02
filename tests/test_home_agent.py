@@ -928,3 +928,38 @@ async def test_home_agent_survives_an_unreachable_mcp_server(app, llm, monkeypat
     llm.script[:] = [LLMResponse(content="still here")]
     assert await app.state.home.ask("hello") == "still here"
     assert not [name for name in llm.calls[0]["tools"] if name.startswith("home_mcp__")]
+
+
+async def test_home_send_with_image_describes_it_for_the_agent(app, llm, monkeypatch):
+    """The in-process home agent gets the vision description in its prompt."""
+    import base64
+
+    import ankacloud.attachments as attachments_mod
+    from ankacloud.attachments import DecodedImage
+
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    )
+
+    async def fake_describe(provider, image):
+        return "A red square."
+
+    monkeypatch.setattr(attachments_mod, "describe_image", fake_describe)
+    llm.script[:] = [LLMResponse(content="It is red.")]
+
+    await app.state.home.send(
+        "what color?", images=[DecodedImage("shot.png", "image/png", len(png), png)]
+    )
+    for _ in range(500):
+        if any(e["type"] == "assistant.message" for e in app.state.store.get_events("home")):
+            break
+        await asyncio.sleep(0.01)
+
+    user_event = next(e for e in app.state.store.get_events("home") if e["type"] == "user.message")
+    meta = user_event["payload"]["attachments"][0]
+    assert meta["name"] == "shot.png"
+    assert app.state.store.get_attachment(meta["id"])["data"] == png
+
+    prompt = llm.calls[0]["messages"][-1]["content"]
+    assert "description:\nA red square." in prompt
+    assert prompt.endswith("what color?")

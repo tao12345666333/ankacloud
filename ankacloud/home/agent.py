@@ -53,6 +53,7 @@ from ankaloop.telegram.scheduler import (
     TelegramScheduleStore,
 )
 
+from ..attachments import attachment_meta, build_image_note, home_llm_provider
 from ..config import Config
 from ..events import EventBus
 from ..mcp import McpService
@@ -547,14 +548,27 @@ class HomeAgentService:
 
     # -- turns ---------------------------------------------------------------
 
-    async def send(self, text: str) -> dict:
-        """Web entry: record the user message and run the turn in the background."""
-        if is_home_reset_command(text):
+    async def send(self, text: str, *, images: list | None = None) -> dict:
+        """Web entry: record the user message and run the turn in the background.
+
+        ``images`` are decoded :class:`~ankacloud.attachments.DecodedImage`
+        values; the event payload only carries their metadata.
+        """
+        if is_home_reset_command(text) and not images:
             await self.reset_session()
             return self.as_thread()
-        await self._publish(None, "user.message", {"content": text})
+        attachments = [
+            attachment_meta(self.store.create_attachment(
+                thread_id=HOME_SESSION_ID, name=image.name, mime=image.mime, data=image.data,
+            ))
+            for image in (images or [])
+        ]
+        payload: dict = {"content": text}
+        if attachments:
+            payload["attachments"] = attachments
+        await self._publish(None, "user.message", payload)
         self._user_turns += 1  # counted from now, also while queued behind another turn
-        self._spawn(self._user_turn(text))
+        self._spawn(self._user_turn(text, attachments))
         return self.as_thread()
 
     async def steer(self, text: str) -> dict:
@@ -598,17 +612,37 @@ class HomeAgentService:
     async def _publish(self, turn_id: str | None, type: str, payload: dict) -> None:
         await self.bus.publish(thread_id=HOME_SESSION_ID, turn_id=turn_id, type=type, payload=payload)
 
-    async def _user_turn(self, text: str) -> str:
+    async def _user_turn(self, text: str, attachments: list[dict] | None = None) -> str:
         epoch = self._epoch
         try:
             if epoch != self._epoch:
                 return ""  # reset while queued: dropped before taking the lock
-            return await self._locked_turn(text, "user", epoch=epoch)
+            return await self._locked_turn(text, "user", epoch=epoch, attachments=attachments)
         finally:
             self._user_turns -= 1
 
+    async def _compose_image_prompt(self, text: str, attachments: list[dict]) -> str:
+        """Describe attached images for the text-only home agent.
+
+        The home agent runs in-process with no sandbox (and its read_file is
+        limited to profile files), so the description is the only way an image
+        reaches its model.
+        """
+        images = []
+        for attachment in attachments:
+            full = self.store.get_attachment(attachment["id"])
+            if full is None:
+                continue
+            images.append({**attachment_meta(full), "data": full["data"]})
+        if not images:
+            return text
+        provider = home_llm_provider(self.store, self.config)
+        note = await build_image_note(images, provider=provider)
+        return f"{note}\n\n{text}" if text else note
+
     async def _locked_turn(self, text: str, kind: str, epoch: int | None = None,
-                           heartbeat: bool = False) -> str:
+                           heartbeat: bool = False,
+                           attachments: list[dict] | None = None) -> str:
         async with self._lock:
             if epoch is not None and epoch != self._epoch:
                 return ""  # a reset happened while this turn waited on the lock
@@ -686,6 +720,8 @@ class HomeAgentService:
 
                 agent.add_event_callback(on_steer_event)
             try:
+                if attachments:
+                    text = await self._compose_image_prompt(text, attachments)
                 reply = await agent.run(text, work_dir=self.config_dir, stream=interactive, show_progress=False)
                 if interactive and self._steer_followup:
                     # Late steers become a runtime follow-up. Keep the public

@@ -128,6 +128,16 @@ CREATE TABLE IF NOT EXISTS telegram_bindings (
     current_thread_id TEXT,
     PRIMARY KEY (chat_id, topic_id)
 );
+CREATE TABLE IF NOT EXISTS attachments (
+    id         TEXT PRIMARY KEY,           -- "att-" + 12 hex
+    thread_id  TEXT NOT NULL,              -- a thread id or "home"
+    name       TEXT NOT NULL,              -- sanitized original file name
+    mime       TEXT NOT NULL,              -- sniffed image/*
+    size       INTEGER NOT NULL,
+    data       BLOB NOT NULL,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS attachments_thread ON attachments(thread_id, created_at);
 CREATE VIEW IF NOT EXISTS messages AS
     SELECT thread_id, turn_id, type AS role, payload_json, created_at
     FROM events
@@ -525,6 +535,48 @@ class Store:
                 (thread_id, turn_id, role),
             ).fetchone()
         return json.loads(row["payload_json"]) if row else None
+
+    # -- attachments ---------------------------------------------------------
+
+    def create_attachment(self, *, thread_id: str, name: str, mime: str,
+                          data: bytes) -> dict:
+        """Store one image attachment and return its public metadata."""
+        attachment_id = "att-" + uuid.uuid4().hex[:12]
+        ts = now()
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO attachments(id, thread_id, name, mime, size, data, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (attachment_id, thread_id, name, mime, len(data),
+                 sqlite3.Binary(data), ts),
+            )
+            self._conn.commit()
+        return {"id": attachment_id, "thread_id": thread_id, "name": name,
+                "mime": mime, "size": len(data), "created_at": ts}
+
+    def get_attachment(self, attachment_id: str) -> dict | None:
+        """One attachment including its bytes (``data``), or None."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM attachments WHERE id = ?", (attachment_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "id": row["id"], "thread_id": row["thread_id"], "name": row["name"],
+            "mime": row["mime"], "size": row["size"], "data": bytes(row["data"]),
+            "created_at": row["created_at"],
+        }
+
+    def list_attachments(self, thread_id: str) -> list[dict]:
+        """A thread's attachments, metadata only (newest last)."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, thread_id, name, mime, size, created_at FROM attachments"
+                " WHERE thread_id = ? ORDER BY created_at, id",
+                (thread_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     # -- Telegram bindings (§3.6) ------------------------------------------
 

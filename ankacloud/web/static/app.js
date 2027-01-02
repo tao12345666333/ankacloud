@@ -19,9 +19,15 @@ const HOME_NAME = "Anka";
 // prepends the rest, so opening a long thread does not render thousands of
 // nodes before the first paint.
 const HISTORY_TURNS = 40;
+// Attached images per message; the server enforces the same limits
+// (ankacloud/attachments.py: MAX_ATTACHMENTS / MAX_IMAGE_BYTES).
+const MAX_IMAGES = 4;
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
 const state = {
   threads: [], home: null, projects: [], providers: [], github: null, skills: [], mcpServers: [], bindingMode: null,
+  pendingImages: [],
   board: [],
   loaded: PAGE_SIZE, showArchived: localStorage.getItem("ankacloud.showArchived") === "1", query: "",
   collapsed: new Set(JSON.parse(localStorage.getItem("ankacloud.collapsed") || "[]")),
@@ -1155,6 +1161,7 @@ function scrollToBottom(force, instant) {
 
 function showWelcome() {
   showThreadView();
+  clearPendingImages();
   state.currentId = null;
   state.currentThread = null;
   if (state.es) { state.es.close(); state.es = null; }
@@ -1190,6 +1197,7 @@ async function selectThread(id) {
   if (state.route.name !== "threads") state.route = { name: "threads", id };
 
   state.route.id = id;
+  clearPendingImages();
   state.currentId = id; state.currentTitle = ""; state.lastSeq = 0; state.rendered = new Set();
   state.turn = null; state.running = false; state.toolGroup = null; state.lastBubble = null;
   renderSidebarActive();
@@ -1496,12 +1504,34 @@ function insertBeforeAnswer(turnEl, el) {
   return el;
 }
 
-function addUserBubble(content, ts, turnId, { replay = false } = {}) {
+/* Attachments are served behind the web token: <img> cannot set an
+   Authorization header, so the token rides in the query string (?t=), the
+   same escape hatch the event stream and portal links use. */
+function attachmentUrl(id) {
+  const auth = token ? "?t=" + encodeURIComponent(token) : "";
+  return `/api/attachments/${encodeURIComponent(id)}${auth}`;
+}
+
+function addUserBubble(content, ts, turnId, { replay = false, attachments = [] } = {}) {
   const turnEl = ensureTurn(turnId || `u-${ts || Date.now()}`, replay);
   const wrap = h("div", { class: "turn-user" });
   wrap.innerHTML = `<div class="bubble"></div>`;
-  wrap.firstChild.textContent = content;
-  wrap.appendChild(footEl({ ts, text: () => content }));
+  const bubble = wrap.firstChild;
+  if (content) bubble.textContent = content;
+  else if (attachments.length) bubble.classList.add("attachments-only");
+  if (attachments.length) {
+    const imgs = h("div", { class: "bubble-imgs" });
+    for (const att of attachments) {
+      const a = h("a", { href: attachmentUrl(att.id), target: "_blank", rel: "noopener",
+                         title: att.name || "image" });
+      const img = h("img", { class: "attach-img", src: attachmentUrl(att.id),
+                             alt: att.name || "attached image", loading: "lazy" });
+      a.appendChild(img);
+      imgs.appendChild(a);
+    }
+    bubble.appendChild(imgs);
+  }
+  wrap.appendChild(footEl({ ts, text: () => content || attachments.map((a) => a.name || "image").join(", ") }));
   turnEl.prepend(wrap);
   // A user message starts a new turn: the following events belong to it.
   state.toolGroup = null;
@@ -1703,7 +1733,8 @@ function applyEvent(ev, { replay = false } = {}) {
       && ev.type !== "turn.recovering") closeToolGroup();
   switch (ev.type) {
     case "user.message":
-      addUserBubble(p.content || "", ev.created_at, ev.turn_id, { replay });
+      addUserBubble(p.content || "", ev.created_at, ev.turn_id,
+                    { replay, attachments: p.attachments || [] });
       if (!replay && !state.turn) thinkingEl();
       break;
     case "user.steered":
@@ -1877,14 +1908,88 @@ function applySandboxRow(p) {
 }
 
 /* ---------------- composer ---------------- */
+function clearPendingImages() {
+  if (!state.pendingImages.length) return;
+  state.pendingImages = [];
+  renderPendingImages();
+}
+
+function renderPendingImages() {
+  const box = $("attachments");
+  if (!box) return;
+  box.innerHTML = "";
+  state.pendingImages.forEach((img, index) => {
+    const thumb = h("div", { class: "attach-thumb" });
+    thumb.appendChild(h("img", { src: img.dataUrl, alt: img.name }));
+    const remove = h("button", { class: "attach-remove", type: "button",
+                                 title: "Remove image", "aria-label": "Remove image", text: "×" });
+    remove.onclick = () => {
+      state.pendingImages.splice(index, 1);
+      renderPendingImages();
+      updateComposer();
+    };
+    thumb.appendChild(remove);
+    box.appendChild(thumb);
+  });
+  box.hidden = state.pendingImages.length === 0;
+}
+
+function readFileDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error || new Error("Could not read file"));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function addImageFiles(fileList) {
+  const files = [...(fileList || [])];
+  for (const file of files) {
+    if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+      toast(`${file.name || "File"} is not a PNG, JPEG, WebP or GIF image`, "error");
+      continue;
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      toast(`${file.name || "Image"} is larger than 8 MB`, "error");
+      continue;
+    }
+    if (state.pendingImages.length >= MAX_IMAGES) {
+      toast(`Up to ${MAX_IMAGES} images per message`, "error");
+      break;
+    }
+    try {
+      const dataUrl = await readFileDataUrl(file);
+      state.pendingImages.push({ name: file.name || "image", mime: file.type, size: file.size, dataUrl });
+    } catch (e) {
+      toast(e.message || "Could not read the image", "error");
+    }
+  }
+  renderPendingImages();
+  updateComposer();
+  $("input")?.focus();
+}
+
 async function send() {
   const text = $("input").value.trim();
-  if (!text || !state.currentId || state.sending || $("send").disabled) return;
+  const images = state.pendingImages.slice();
+  if ((!text && !images.length) || !state.currentId || state.sending || $("send").disabled) return;
   state.sending = true;
   updateComposer();
   $("input").value = ""; autosize();
+  clearPendingImages();
+  const restore = () => {
+    $("input").value = text; autosize();
+    state.pendingImages = images;
+    renderPendingImages();
+  };
   try {
     if (state.running) {
+      if (images.length) {
+        restore();
+        toast("Images can only be sent with a new message, not as a steer", "error");
+        return;
+      }
       // Steer the active turn: no new turn starts and the event stream draws
       // the accepted message inside the current turn.
       try {
@@ -1892,7 +1997,7 @@ async function send() {
         return;
       } catch (e) {
         if (e.status !== 409) {
-          $("input").value = text; autosize();
+          restore();
           toast(e.message, "error");
           refreshThreads();
           return;
@@ -1901,13 +2006,15 @@ async function send() {
       }
     }
     const first = text.split(/\s/, 1)[0].split("@", 1)[0];
-    const homeReset = state.currentId === HOME_ID && (first === "/clear" || first === "/reset");
+    const homeReset = !images.length && state.currentId === HOME_ID && (first === "/clear" || first === "/reset");
+    const body = { content: text };
+    if (images.length) body.images = images.map((i) => ({ name: i.name, data: i.dataUrl }));
     try {
-      await api(`/api/threads/${state.currentId}/messages`, { method: "POST", body: JSON.stringify({ content: text }) });
+      await api(`/api/threads/${state.currentId}/messages`, { method: "POST", body: JSON.stringify(body) });
       if (!homeReset) { setRunning(true); setThreadAgentState("running"); thinkingEl(); }
       refreshThreads();
     } catch (e) {
-      $("input").value = text; autosize();
+      restore();
       toast(e.status === 409 ? "This thread is busy running a task" : e.message, "error");
       refreshThreads();
     }
@@ -1925,6 +2032,31 @@ function autosize() {
 }
 
 $("send").onclick = send;
+$("attach").onclick = () => $("image-input").click();
+$("image-input").addEventListener("change", (e) => {
+  const el = e.target;
+  addImageFiles(el.files);
+  el.value = "";
+});
+$("composer").addEventListener("dragover", (e) => {
+  if (![...(e.dataTransfer?.types || [])].includes("Files")) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "copy";
+});
+$("composer").addEventListener("drop", (e) => {
+  const files = e.dataTransfer?.files;
+  if (!files || !files.length) return;
+  e.preventDefault();
+  addImageFiles(files);
+});
+$("input").addEventListener("paste", (e) => {
+  const items = [...(e.clipboardData?.items || [])];
+  const files = items.filter((it) => it.kind === "file" && it.type.startsWith("image/"))
+    .map((it) => it.getAsFile()).filter(Boolean);
+  if (!files.length) return;
+  e.preventDefault();
+  addImageFiles(files);
+});
 $("cancel").onclick = async () => {
   if (!state.currentId) return;
   try { await api(`/api/threads/${state.currentId}/cancel`, { method: "POST", body: "{}" }); }

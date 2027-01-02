@@ -21,6 +21,7 @@ import shlex
 import httpx
 from ankaloop.client import AnkaloopClient, SessionNotFoundError
 
+from .attachments import SANDBOX_ATTACHMENT_DIR, sanitize_filename
 from .config import Config
 from .github.channel import secrets_channel
 from .github.credentials import GitHubAuthRequired
@@ -831,6 +832,29 @@ class AgentRunner:
         if not bound:
             return mounted, []
         return mounted, [n for n in bound if n not in set(mounted)]
+
+    async def prepare_attachments(self, thread: dict, attachments: list[dict]) -> dict[str, str]:
+        """Write a message's attached images into the sandbox before prompting.
+
+        Returns attachment id -> absolute path. Files live in their own
+        directory (never inside a repo checkout) and are prefixed with the
+        attachment id, so two files named screenshot.png never collide.
+        """
+        if not attachments:
+            return {}
+        if self.store is None:
+            raise RuntimeError("attachments require a store")
+        sandbox, _api_key = await self.ensure_ready(thread)
+        paths: dict[str, str] = {}
+        for attachment in attachments:
+            full = self.store.get_attachment(attachment["id"])
+            if full is None:
+                continue
+            name = sanitize_filename(attachment.get("name") or full["name"], full["mime"])
+            path = f"{SANDBOX_ATTACHMENT_DIR}/{full['id']}-{name}"
+            await sandbox.files_write(path, full["data"])
+            paths[full["id"]] = path
+        return paths
 
     async def prompt(self, thread: dict, text: str):
         """Run one turn; yields raw NDJSON frames as dicts."""

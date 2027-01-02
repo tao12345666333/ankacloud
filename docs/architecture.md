@@ -83,6 +83,38 @@ A sandbox reads and writes that memory through an HTTP memory API, authenticated
 The dreamer also runs on a timer (`DREAM_INTERVAL_MINUTES`), so long conversations get compacted
 without archiving anything.
 
+## Image attachments
+
+A Web message can carry up to 4 images (PNG, JPEG, WebP or GIF, 8 MB each).
+`POST /api/threads/{id}/messages` accepts them as base64 data URLs alongside `content`:
+
+```json
+{"content": "what is in this screenshot?",
+ "images": [{"name": "shot.png", "data": "data:image/png;base64,..."}]}
+```
+
+The control plane sniffs the real image type (the declared MIME is ignored), stores each image
+in the `attachments` table (the `user.message` event carries only metadata, never the bytes) and
+serves them at `GET /api/attachments/{id}` for the Web UI — thumbnails, replay and the full-size
+link; `?t=` works like the event stream. The Web UI accepts images via the attach button, paste
+and drag-and-drop.
+
+ankaloop 0.21's prompt transport is text-only (`PromptRequest.content` is a string and
+`TurnService` passes a string to the model), so the control plane bridges images into the turn:
+
+- **sandbox threads**: the bytes are written to
+  `/home/user/.ankacloud/attachments/<attachment id>-<name>` (outside the repo checkout, so an
+  attachment cannot dirty git) and the prompt names the path, so the agent can process the file
+  with its tools;
+- **threads and the Home session**: the thread's own OpenAI-compatible provider is asked for a
+  detailed description (visible text verbatim, layout, UI elements, objects), which is embedded in
+  the prompt text. A missing key, a non-`openai` provider or a failed call degrades to a note that
+  the description is unavailable — the turn still runs.
+
+Once ankaloop accepts multimodal prompt content blocks, that vision call can become a fallback and
+images can travel as model image blocks instead of a text description. Telegram photos are not
+handled yet (the Telegram channel routes text only).
+
 ## Sandbox lifecycle
 
 The reconciler ticks every minute:

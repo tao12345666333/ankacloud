@@ -22,6 +22,11 @@ from ankaloop.client.exceptions import (
     TimeoutError as AnkaloopTimeoutError,
 )
 
+from .attachments import (
+    attachment_meta,
+    build_image_note,
+    thread_llm_provider,
+)
 from .config import Config
 from .events import EventBus
 from .runner import AgentRunner
@@ -478,8 +483,13 @@ class ThreadService:
 
     # -- turns -------------------------------------------------------------
 
-    async def send(self, thread_id: str, text: str) -> dict:
-        """Record the user message and start a turn in the background."""
+    async def send(self, thread_id: str, text: str, *, images: list | None = None) -> dict:
+        """Record the user message and start a turn in the background.
+
+        ``images`` are decoded :class:`~ankacloud.attachments.DecodedImage`
+        values; each is stored as an attachment and referenced by metadata in
+        the ``user.message`` event (never inlined into the event payload).
+        """
         thread = self.store.get_thread(thread_id)
         if thread is None:
             raise KeyError(thread_id)
@@ -500,9 +510,18 @@ class ThreadService:
         # user's.
         naming = thread["titles_generated"] == 0
         try:
+            attachments = [
+                attachment_meta(self.store.create_attachment(
+                    thread_id=thread_id, name=image.name, mime=image.mime, data=image.data,
+                ))
+                for image in (images or [])
+            ]
             self.store.update_thread(thread_id, last_active_at=now())
+            payload: dict = {"content": text}
+            if attachments:
+                payload["attachments"] = attachments
             await self.bus.publish(
-                thread_id=thread_id, turn_id=None, type="user.message", payload={"content": text}
+                thread_id=thread_id, turn_id=None, type="user.message", payload=payload
             )
             if naming:
                 # The completion push is sent when the turn ends, which may be
@@ -510,10 +529,13 @@ class ThreadService:
                 # The message is recorded first: it is what the turn titles from.
                 # Best effort, never a blocker.
                 try:
-                    await self.titles.seed(thread_id, text)
+                    seed_text = text or (attachments[0]["name"] if attachments else text)
+                    await self.titles.seed(thread_id, seed_text)
                 except Exception:  # noqa: BLE001 — a title is cosmetic
                     logger.warning("seeding a title failed for %s", thread_id, exc_info=True)
-            task = asyncio.create_task(self._run_turn(thread_id, text, title=naming))
+            task = asyncio.create_task(self._run_turn(
+                thread_id, text, title=naming, attachments=attachments,
+            ))
             self._turn_tasks[thread_id] = task
             return self.store.get_thread(thread_id)  # type: ignore[return-value]
         except BaseException:
@@ -538,9 +560,10 @@ class ThreadService:
         )
         return {"ok": True, "accepted": True, "turn_id": turn_id}
 
-    async def _run_turn(self, thread_id: str, text: str, *, title: bool = True) -> None:
+    async def _run_turn(self, thread_id: str, text: str, *, title: bool = True,
+                        attachments: list[dict] | None = None) -> None:
         try:
-            await self._run_turn_inner(thread_id, text)
+            await self._run_turn_inner(thread_id, text, attachments=attachments)
         finally:
             if self._turn_tasks.get(thread_id) in (None, asyncio.current_task()):
                 self._turn_tasks.pop(thread_id, None)
@@ -554,7 +577,28 @@ class ThreadService:
             if title:
                 self.titles.schedule(thread_id)
 
-    async def _run_turn_inner(self, thread_id: str, text: str) -> None:
+    async def _compose_image_prompt(self, thread: dict, text: str,
+                                    attachments: list[dict]) -> str:
+        """Turn attached images into sandbox files plus a prompt note.
+
+        The vision description comes from the thread's own provider; the files
+        are written into the sandbox so the agent can process them with tools.
+        """
+        images = []
+        for attachment in attachments:
+            full = self.store.get_attachment(attachment["id"])
+            if full is None:
+                continue
+            images.append({**attachment_meta(full), "data": full["data"]})
+        if not images:
+            return text
+        paths = await self.runner.prepare_attachments(thread, attachments)
+        provider = thread_llm_provider(self.store, self.config, thread)
+        note = await build_image_note(images, provider=provider, paths=paths)
+        return f"{note}\n\n{text}" if text else note
+
+    async def _run_turn_inner(self, thread_id: str, text: str, *,
+                              attachments: list[dict] | None = None) -> None:
         lock = self._lock_for(thread_id)
         async with lock:
             thread = self.store.get_thread(thread_id) or {}
@@ -565,6 +609,8 @@ class ThreadService:
             had_error = False
             speed = _SpeedTracker()
             try:
+                if attachments:
+                    text = await self._compose_image_prompt(thread, text, attachments)
                 frames = _iter_frames(self.runner.prompt(thread, text), self.config.turn_stall_seconds)
                 async for frame in frames:
                     speed.on_frame(frame)
