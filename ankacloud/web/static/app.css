@@ -441,6 +441,14 @@ textarea.input { height: auto; padding: 9px 11px; resize: vertical; line-height:
   background: var(--bubble); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere;
   font-size: 14px; line-height: 1.6;
 }
+.turn-user .bubble.attachments-only { padding: 8px; }
+.turn-user .bubble-imgs { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.turn-user .bubble.attachments-only .bubble-imgs { margin-top: 0; }
+.turn-user .bubble-imgs a { display: block; }
+.turn-user .bubble-imgs .attach-img {
+  display: block; max-width: min(100%, 320px); max-height: 320px; border-radius: var(--r-sm);
+  border: 1px solid var(--border); background: var(--surface-2);
+}
 /* A steer sent while the turn was running: same bubble, marked as an
    in-turn instruction, sitting between the tool calls and the final answer. */
 .turn-steer { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
@@ -612,6 +620,16 @@ details.setuprow pre { margin: 0 10px 8px; white-space: pre-wrap; font-size: 11p
                  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .send-btn { width: 32px; height: 32px; padding: 0; border-radius: var(--r-sm); }
 .send-btn svg { width: 16px; height: 16px; stroke-width: 2.1; }
+.attach-btn { width: 30px; height: 30px; }
+.attach-btn svg { width: 15px; height: 15px; }
+.composer-attachments { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 8px; }
+.attach-thumb { position: relative; width: 52px; height: 52px; border-radius: var(--r-sm);
+                overflow: hidden; border: 1px solid var(--border-strong); background: var(--surface-2); }
+.attach-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.attach-remove { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; padding: 0;
+                 border: none; border-radius: 50%; background: rgba(0, 0, 0, .62); color: #fff;
+                 font-size: 13px; line-height: 18px; text-align: center; cursor: pointer; }
+.attach-remove:hover { background: rgba(0, 0, 0, .82); }
 
 /* ---------- board ---------- */
 .side-nav-foot { border-top: none; padding-top: 2px; padding-bottom: 4px; }

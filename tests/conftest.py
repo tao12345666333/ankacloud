@@ -182,6 +182,7 @@ class FakeRunner:
         self.provider = FakeProvider()
         self.scripts: list[list[dict]] = []
         self.prompt_calls: list[tuple[dict, str]] = []
+        self.prompt_attachments: list[tuple[str, list[dict] | None]] = []
         self.backups: list[str] = []
         self.recover_results: list[dict | None | BaseException] = []
         self.recover_calls: list[str] = []
@@ -198,8 +199,9 @@ class FakeRunner:
     async def ensure_ready(self, thread):
         return self.provider.sandbox, "key"
 
-    async def prompt(self, thread, text):
+    async def prompt(self, thread, text, *, attachments=None):
         self.prompt_calls.append((thread, text))
+        self.prompt_attachments.append((thread["id"], attachments))
         for frame in self.scripts.pop(0):
             yield frame
 

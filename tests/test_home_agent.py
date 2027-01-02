@@ -928,3 +928,39 @@ async def test_home_agent_survives_an_unreachable_mcp_server(app, llm, monkeypat
     llm.script[:] = [LLMResponse(content="still here")]
     assert await app.state.home.ask("hello") == "still here"
     assert not [name for name in llm.calls[0]["tools"] if name.startswith("home_mcp__")]
+
+
+async def test_home_send_with_image_sends_blocks_to_the_agent(app, llm):
+    """The in-process home agent gets the image as a multimodal content block."""
+    import base64
+
+    import ankaloop.content as content_mod
+    from ankacloud.attachments import DecodedImage
+
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    )
+    b64 = base64.b64encode(png).decode()
+    llm.script[:] = [LLMResponse(content="It is red.")]
+
+    await app.state.home.send(
+        "what color?", images=[DecodedImage("shot.png", "image/png", len(png), png)]
+    )
+    for _ in range(500):
+        if any(e["type"] == "assistant.message" for e in app.state.store.get_events("home")):
+            break
+        await asyncio.sleep(0.01)
+
+    user_event = next(e for e in app.state.store.get_events("home") if e["type"] == "user.message")
+    meta = user_event["payload"]["attachments"][0]
+    assert meta["name"] == "shot.png"
+    assert app.state.store.get_attachment(meta["id"])["data"] == png
+
+    user_prompt = next(m for m in llm.calls[0]["messages"] if m.get("role") == "user")
+    assert user_prompt["content"] == [
+        {"type": "text", "text": "what color?"},
+        {"type": "image", "data": b64, "mime_type": "image/png"},
+    ]
+    assert content_mod.content_images(user_prompt["content"]) == [
+        {"type": "image", "data": b64, "mime_type": "image/png"}
+    ]

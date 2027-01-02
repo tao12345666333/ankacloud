@@ -13,6 +13,7 @@ Facts this relies on (ankaloop 0.16):
 """
 
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -832,7 +833,28 @@ class AgentRunner:
             return mounted, []
         return mounted, [n for n in bound if n not in set(mounted)]
 
-    async def prompt(self, thread: dict, text: str):
+    def attachment_images(self, attachments: list[dict] | None) -> list[dict[str, str]]:
+        """Turn stored attachments into ankaloop image input blocks.
+
+        The bytes travel inline as base64 content blocks; ankaloop's model
+        capability gate decides whether the target model receives the image or
+        a text placeholder.
+        """
+        if not attachments or self.store is None:
+            return []
+        images: list[dict[str, str]] = []
+        for attachment in attachments:
+            full = self.store.get_attachment(attachment["id"])
+            if full is None:
+                continue
+            images.append({
+                "type": "image",
+                "data": base64.b64encode(full["data"]).decode("ascii"),
+                "mime_type": full["mime"],
+            })
+        return images
+
+    async def prompt(self, thread: dict, text: str, *, attachments: list[dict] | None = None):
         """Run one turn; yields raw NDJSON frames as dicts."""
         sandbox, api_key = await self.ensure_ready(thread)
         live, missing = self._live_skills(thread)
@@ -844,11 +866,13 @@ class AgentRunner:
                                              f"not applied: {', '.join(missing)}",
                                     event_type="thread.skills")
         text = with_thread_skills(text, live)
+        images = self.attachment_images(attachments)
         headers = _agent_headers(sandbox, api_key)
         session_id = thread["id"]
         async with AnkaloopClient.remote(sandbox.agent_url, api_key=api_key, headers=headers, stream_timeout=STREAM_TIMEOUT) as client:
             session = await client.get_session(session_id)
-            async for chunk in session.prompt_stream(text):
+            stream = session.prompt_stream(text, images=images) if images else session.prompt_stream(text)
+            async for chunk in stream:
                 frame = dict(chunk.metadata or {})
                 if chunk.content and "content" not in frame:
                     frame["content"] = chunk.content

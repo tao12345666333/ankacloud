@@ -7,11 +7,12 @@ import pathlib
 from typing import TYPE_CHECKING, Awaitable, Callable
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 
+from ..attachments import AttachmentError, decode_images
 from ..github.apps import GitHubReposUnavailable, import_projects
 from ..mcp import McpError, McpService, mask_mcp_server
 from ..memory.probe import check_memory_callback
@@ -483,16 +484,33 @@ def create_web_router(threads: ThreadService, projects: ProjectService, *,
     @router.post("/api/threads/{thread_id}/messages")
     async def send_message(thread_id: str, body: dict) -> dict:
         _session_or_404(thread_id)
-        content = (body or {}).get("content", "").strip()
-        if not content:
-            raise HTTPException(status_code=400, detail="content is required")
-        if home is not None and thread_id == HOME_ID:
-            return await home.send(content)
+        body = body or {}
+        content = str(body.get("content") or "").strip()
         try:
-            return await threads.send(thread_id, content)
+            images = decode_images(body.get("images"))
+        except AttachmentError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        if not content and not images:
+            raise HTTPException(status_code=400, detail="content or images is required")
+        if home is not None and thread_id == HOME_ID:
+            return await home.send(content, images=images)
+        try:
+            return await threads.send(thread_id, content, images=images)
         except (RuntimeError, ValueError) as exc:
             # RuntimeError: busy turn; ValueError: archived thread
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @router.get("/api/attachments/{attachment_id}")
+    async def get_attachment(attachment_id: str):
+        """Serve an image attachment stored with a message (replay + preview)."""
+        attachment = threads.store.get_attachment(attachment_id)
+        if attachment is None:
+            raise HTTPException(status_code=404, detail="attachment not found")
+        return Response(
+            content=attachment["data"],
+            media_type=attachment["mime"],
+            headers={"Cache-Control": "private, max-age=31536000, immutable"},
+        )
 
     @router.post("/api/threads/{thread_id}/steer")
     async def steer_thread(thread_id: str, body: dict) -> dict:

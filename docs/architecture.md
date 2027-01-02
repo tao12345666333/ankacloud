@@ -83,6 +83,41 @@ A sandbox reads and writes that memory through an HTTP memory API, authenticated
 The dreamer also runs on a timer (`DREAM_INTERVAL_MINUTES`), so long conversations get compacted
 without archiving anything.
 
+## Image attachments
+
+A Web message can carry up to 4 images (PNG, JPEG, WebP or GIF, 8 MB each).
+`POST /api/threads/{id}/messages` accepts them as base64 data URLs alongside `content`:
+
+```json
+{"content": "what is in this screenshot?",
+ "images": [{"name": "shot.png", "data": "data:image/png;base64,..."}]}
+```
+
+The control plane sniffs the real image type (the declared MIME is ignored), stores each image
+in the `attachments` table (the `user.message` event carries only metadata, never the bytes) and
+serves them at `GET /api/attachments/{id}` for the Web UI — thumbnails, replay and the full-size
+link; `?t=` works like the event stream. The Web UI accepts images via the attach button, paste
+and drag-and-drop.
+
+Delivery is native multimodal input, not a description of the image:
+
+- a **sandbox thread** passes the images as content blocks on the ankaloop prompt
+  (`session.prompt_stream(text, images=[{"data": "<base64>", "mime_type": "image/png"}])`);
+- the **Home session** does the same on its embedded `agent.run(text, images=...)`.
+
+ankaloop stores the images in the session history as canonical blocks, so later turns and a
+model switch still have them. Whether the model actually receives an image follows ankaloop's
+capability gate: the model's `supports_images` setting wins, then models.dev input modalities,
+and unknown models default to text-only — a text-only target gets the placeholder
+`(image omitted: model does not support images)` instead of a provider 400. The per-model
+**images: auto / yes / no** select in the Web provider form writes `supports_images` into
+`[chat.model_config]` (for both the sandbox `config.toml` and the Home agent).
+
+`read_file` inside a sandbox supports images the same way: reading a PNG/JPEG/GIF/WebP returns
+the image block with the tool result, so the model sees it when it supports images. Telegram
+photos are not handled yet (the channel routes text only), and steering messages stay text-only
+in the Web UI.
+
 ## Sandbox lifecycle
 
 The reconciler ticks every minute:

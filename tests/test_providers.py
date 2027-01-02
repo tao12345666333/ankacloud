@@ -150,3 +150,35 @@ async def test_probe_models_errors_do_not_leak_key(store):
     with pytest.raises(ProviderError) as exc:
         await svc.probe_models({"api_key": "k"})  # no base_url
     assert exc.value.status == 400
+
+
+def test_provider_model_supports_images_roundtrip(tmp_path, monkeypatch):
+    client, reset = _client(tmp_path, monkeypatch)
+    try:
+        r = client.post("/api/providers", json={
+            "name": "vision", "api_key": "k",
+            "models": [
+                {"model": "vision-model", "supports_images": True, "is_default": True},
+                {"model": "text-model", "supports_images": False},
+                {"model": "auto-model"},
+            ],
+        })
+        assert r.status_code == 200, r.text
+        models = {m["model"]: m for m in r.json()["models"]}
+        assert models["vision-model"]["supports_images"] is True
+        assert models["text-model"]["supports_images"] is False
+        assert models["auto-model"]["supports_images"] is None
+
+        bad = client.post("/api/providers", json={
+            "name": "bad", "api_key": "k",
+            "models": [{"model": "m", "supports_images": "yes"}],
+        })
+        assert bad.status_code == 400
+
+        pid = r.json()["id"]
+        r = client.put(f"/api/providers/{pid}", json={"models": [
+            {"model": "vision-model", "supports_images": False},
+        ]})
+        assert r.json()["models"][0]["supports_images"] is False
+    finally:
+        reset()

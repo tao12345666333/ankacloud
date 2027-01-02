@@ -26,6 +26,7 @@ not publish into this event stream.
 """
 
 import asyncio
+import base64
 import logging
 import uuid
 from collections.abc import Callable, Coroutine
@@ -53,6 +54,7 @@ from ankaloop.telegram.scheduler import (
     TelegramScheduleStore,
 )
 
+from ..attachments import attachment_meta
 from ..config import Config
 from ..events import EventBus
 from ..mcp import McpService
@@ -218,10 +220,14 @@ class HomeAgent(Agent):
         # model resolution (heuristics) cannot be trusted: carry the
         # provider's explicit limits over, like the sandbox config.toml
         # render does.
-        if provider.get("context_window") or provider.get("output_limit"):
-            chat.model_config = ModelConfig(model_id=provider["model"],
-                                            context_window=provider.get("context_window"),
-                                            output_limit=provider.get("output_limit"))
+        if (provider.get("context_window") or provider.get("output_limit")
+                or provider.get("supports_images") is not None):
+            chat.model_config = ModelConfig(
+                model_id=provider["model"],
+                context_window=provider.get("context_window"),
+                output_limit=provider.get("output_limit"),
+                supports_images=provider.get("supports_images"),
+            )
         chat.api_key_command = None
         chat.reasoning_effort = reasoning_effort_of(provider, c.llm_reasoning_effort)
         # No MCP through ankaloop's own config: the home agent's remote MCP
@@ -547,14 +553,27 @@ class HomeAgentService:
 
     # -- turns ---------------------------------------------------------------
 
-    async def send(self, text: str) -> dict:
-        """Web entry: record the user message and run the turn in the background."""
-        if is_home_reset_command(text):
+    async def send(self, text: str, *, images: list | None = None) -> dict:
+        """Web entry: record the user message and run the turn in the background.
+
+        ``images`` are decoded :class:`~ankacloud.attachments.DecodedImage`
+        values; the event payload only carries their metadata.
+        """
+        if is_home_reset_command(text) and not images:
             await self.reset_session()
             return self.as_thread()
-        await self._publish(None, "user.message", {"content": text})
+        attachments = [
+            attachment_meta(self.store.create_attachment(
+                thread_id=HOME_SESSION_ID, name=image.name, mime=image.mime, data=image.data,
+            ))
+            for image in (images or [])
+        ]
+        payload: dict = {"content": text}
+        if attachments:
+            payload["attachments"] = attachments
+        await self._publish(None, "user.message", payload)
         self._user_turns += 1  # counted from now, also while queued behind another turn
-        self._spawn(self._user_turn(text))
+        self._spawn(self._user_turn(text, attachments))
         return self.as_thread()
 
     async def steer(self, text: str) -> dict:
@@ -598,17 +617,34 @@ class HomeAgentService:
     async def _publish(self, turn_id: str | None, type: str, payload: dict) -> None:
         await self.bus.publish(thread_id=HOME_SESSION_ID, turn_id=turn_id, type=type, payload=payload)
 
-    async def _user_turn(self, text: str) -> str:
+    async def _user_turn(self, text: str, attachments: list[dict] | None = None) -> str:
         epoch = self._epoch
         try:
             if epoch != self._epoch:
                 return ""  # reset while queued: dropped before taking the lock
-            return await self._locked_turn(text, "user", epoch=epoch)
+            return await self._locked_turn(text, "user", epoch=epoch, attachments=attachments)
         finally:
             self._user_turns -= 1
 
+    def _attachment_images(self, attachments: list[dict] | None) -> list[dict[str, str]]:
+        """Turn stored attachments into ankaloop image input blocks."""
+        if not attachments or self.store is None:
+            return []
+        images: list[dict[str, str]] = []
+        for attachment in attachments:
+            full = self.store.get_attachment(attachment["id"])
+            if full is None:
+                continue
+            images.append({
+                "type": "image",
+                "data": base64.b64encode(full["data"]).decode("ascii"),
+                "mime_type": full["mime"],
+            })
+        return images
+
     async def _locked_turn(self, text: str, kind: str, epoch: int | None = None,
-                           heartbeat: bool = False) -> str:
+                           heartbeat: bool = False,
+                           attachments: list[dict] | None = None) -> str:
         async with self._lock:
             if epoch is not None and epoch != self._epoch:
                 return ""  # a reset happened while this turn waited on the lock
@@ -686,7 +722,16 @@ class HomeAgentService:
 
                 agent.add_event_callback(on_steer_event)
             try:
-                reply = await agent.run(text, work_dir=self.config_dir, stream=interactive, show_progress=False)
+                images = self._attachment_images(attachments)
+                if images:
+                    reply = await agent.run(
+                        text, work_dir=self.config_dir, stream=interactive, show_progress=False,
+                        images=images,
+                    )
+                else:
+                    reply = await agent.run(
+                        text, work_dir=self.config_dir, stream=interactive, show_progress=False
+                    )
                 if interactive and self._steer_followup:
                     # Late steers become a runtime follow-up. Keep the public
                     # Home turn active until that answer reaches its own end.
